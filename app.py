@@ -448,7 +448,27 @@ def su2_image(case, name):
     path = os.path.join(SU2_DIR, case, name)
     if not os.path.isfile(path):
         return jsonify(error='Not yet simulated.'), 404
-    return send_file(path, mimetype='image/png')
+    dl = request.args.get('download') == '1'
+    return send_file(path, mimetype='image/png', as_attachment=dl, download_name=f'{case}_{name}' if dl else None)
+
+DOWNLOAD_FILES = {
+    'naca0012_dat': (DAT_PATH, 'text/plain', 'naca0012.dat'),
+    'pg_csv': (CP_CSV_PATH, 'text/csv', 'NACA0012_PG_Results.csv'),
+    'su2_m080_history': (os.path.join(SU2_DIR, 'M080', 'history.csv'), 'text/csv', 'SU2_M080_history.csv'),
+    'su2_m080_surface': (os.path.join(SU2_DIR, 'M080', 'surface_flow.csv'), 'text/csv', 'SU2_M080_surface_flow.csv'),
+    'su2_m085_history': (os.path.join(SU2_DIR, 'M085', 'history.csv'), 'text/csv', 'SU2_M085_history.csv'),
+    'su2_m085_surface': (os.path.join(SU2_DIR, 'M085', 'surface_flow.csv'), 'text/csv', 'SU2_M085_surface_flow.csv'),
+}
+
+@app.get('/api/download/<key>')
+def download_project_file(key):
+    entry = DOWNLOAD_FILES.get(key)
+    if not entry:
+        return jsonify(error='Unknown file.'), 404
+    path, mime, fname = entry
+    if not os.path.isfile(path):
+        return jsonify(error='Not yet simulated.'), 404
+    return send_file(path, mimetype=mime, as_attachment=True, download_name=fname)
 
 @app.get('/api/reference')
 def reference_data():
