@@ -104,9 +104,20 @@ def load_su2_case(label):
                 yr = row.get('y') or row.get('y/c')
                 cpr = row.get('pressure_coefficient') or row.get('cp')
                 try:
-                    xv = float(xr); cpv = float(cpr)
+                    xv = float(xr)
                     yv = float(yr) if yr not in (None, '') else None
-                except (TypeError, ValueError):
+                    if cpr not in (None, ''):
+                        cpv = float(cpr)
+                    else:
+                        rho_s = float(row['density'])
+                        if rho_s <= 0:
+                            continue
+                        mx = float(row['momentum_x'])
+                        my = float(row['momentum_y'])
+                        energy = float(row['energy'])
+                        p_static = 0.4 * (energy - (mx**2 + my**2) / (2.0 * rho_s))
+                        cpv = (p_static - 101325.0) / (0.5 * 1.4 * 101325.0 * mach**2)
+                except (KeyError, TypeError, ValueError):
                     continue
                 if math.isfinite(xv) and math.isfinite(cpv):
                     pts.append((xv, yv, cpv))

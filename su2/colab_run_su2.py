@@ -79,7 +79,7 @@ def run(cmd, cwd=None, env=None):
 
 
 def install_python_deps():
-    run(['python3', '-m', 'pip', 'install', '-q', 'numpy', 'matplotlib', 'meshio'])
+    run(['python3', '-m', 'pip', 'install', '-q', 'numpy', 'matplotlib', 'vtk'])
 
 
 def install_su2():
@@ -139,31 +139,38 @@ def plot_contours(vtu_path: Path, out_dir: Path, mach: float):
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
     import matplotlib.tri as mtri
-    import meshio
     import numpy as np
+    import vtk
+    from vtk.util.numpy_support import vtk_to_numpy
 
-    mesh = meshio.read(str(vtu_path))
-    pts = mesh.points[:, :2]
+    reader = vtk.vtkXMLUnstructuredGridReader()
+    reader.SetFileName(str(vtu_path))
+    reader.Update()
+    grid = reader.GetOutput()
+    pts = vtk_to_numpy(grid.GetPoints().GetData())[:, :2]
     tris = []
-    for block in mesh.cells:
-        if block.type == 'triangle':
-            tris.append(block.data)
-        elif block.type == 'quad':
-            q = block.data
-            tris.append(q[:, [0, 1, 2]])
-            tris.append(q[:, [0, 2, 3]])
+    for i in range(grid.GetNumberOfCells()):
+        cell = grid.GetCell(i)
+        n = cell.GetNumberOfPoints()
+        ids = [cell.GetPointId(j) for j in range(n)]
+        if n == 3:
+            tris.append(ids)
+        elif n == 4:
+            tris.append([ids[0], ids[1], ids[2]])
+            tris.append([ids[0], ids[2], ids[3]])
     if not tris:
         raise RuntimeError(f'No 2D triangle/quad cells in {vtu_path}.')
-    tri = mtri.Triangulation(pts[:, 0], pts[:, 1], np.vstack(tris))
-    pd = mesh.point_data
-    keys = {k.lower(): k for k in pd.keys()}
-    print(f'VTU point_data fields: {list(pd.keys())}')
+    tri = mtri.Triangulation(pts[:, 0], pts[:, 1], np.asarray(tris, dtype=int))
+    pd = grid.GetPointData()
+    names = [pd.GetArrayName(i) for i in range(pd.GetNumberOfArrays()) if pd.GetArrayName(i)]
+    keys = {k.lower(): k for k in names}
+    print(f'VTU point_data fields: {names}')
 
-    def pick(*names):
-        for n in names:
+    def pick(*cands):
+        for n in cands:
             if n in keys:
-                return np.asarray(pd[keys[n]], dtype=float)
-        raise KeyError(f'Missing field among {names}; available: {list(pd.keys())}')
+                return np.asarray(vtk_to_numpy(pd.GetArray(keys[n])), dtype=float)
+        raise KeyError(f'Missing field among {cands}; available: {names}')
 
     pressure = pick('pressure')
     momentum = pick('momentum')
@@ -173,7 +180,7 @@ def plot_contours(vtu_path: Path, out_dir: Path, mach: float):
     else:
         raise RuntimeError('Momentum vector field not found for velocity magnitude.')
     if 'mach' in keys:
-        mach_field = np.asarray(pd[keys['mach']], dtype=float)
+        mach_field = pick('mach')
     else:
         a = np.sqrt(1.4 * pressure / np.maximum(density, 1e-12))
         mach_field = vel_mag / np.maximum(a, 1e-12)
@@ -242,7 +249,7 @@ def main():
     try:
         from google.colab import files
         files.download(str(zip_out))
-    except ImportError:
+    except Exception:
         pass
 
 
