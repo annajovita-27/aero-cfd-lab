@@ -6,18 +6,34 @@ import os
 import re
 import secrets
 import sqlite3
+import time
 from datetime import datetime, timezone
 from functools import wraps
 from flask import Flask, jsonify, request, send_file, send_from_directory, session
+from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import generate_password_hash, check_password_hash
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 DB = os.environ.get('DATABASE_PATH', os.path.join(ROOT, 'cases.db'))
+IS_PROD = (
+    os.environ.get('APP_ENV', '').lower() == 'production'
+    or os.environ.get('FLASK_ENV', '').lower() == 'production'
+    or any(os.environ.get(k) for k in ('RENDER', 'FLY_APP_NAME', 'RAILWAY_ENVIRONMENT', 'KOYEB_APP_NAME', 'PYTHONANYWHERE_DOMAIN'))
+)
+_secret = os.environ.get('SECRET_KEY', '')
+if IS_PROD and len(_secret) < 32:
+    raise RuntimeError('SECRET_KEY (at least 32 characters) must be set in production.')
+_cookie_env = os.environ.get('COOKIE_SECURE')
+COOKIE_SECURE = (_cookie_env != '0') if IS_PROD else (_cookie_env == '1')
 app = Flask(__name__, static_folder='static', static_url_path='/static')
-app.config.update(SECRET_KEY=os.environ.get('SECRET_KEY') or secrets.token_hex(32),
+if IS_PROD or os.environ.get('TRUST_PROXY') == '1':
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+app.config.update(SECRET_KEY=_secret or secrets.token_hex(32),
                   SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Lax',
-                  SESSION_COOKIE_SECURE=os.environ.get('COOKIE_SECURE') == '1',
+                  SESSION_COOKIE_SECURE=COOKIE_SECURE,
+                  PREFERRED_URL_SCHEME='https' if COOKIE_SECURE else 'http',
                   MAX_CONTENT_LENGTH=16 * 1024)
+RATE_LIMITS = {'login': (10, 300), 'register': (5, 3600)}
 FIELDS = ['alpha','velocity','density','chord','reynolds','mach','cl0','pg','cl','cd','ld','q','lift','drag']
 ISA_T = 288.15
 ISA_P = 101325.0
@@ -226,6 +242,9 @@ def setup_database():
              created_at TEXT NOT NULL,
              alpha REAL, velocity REAL, density REAL, chord REAL, reynolds REAL, mach REAL,
              cl0 REAL, pg REAL, cl REAL, cd REAL, ld REAL, q REAL, lift REAL, drag REAL)''')
+        conn.execute('''CREATE TABLE IF NOT EXISTS rate_limits (
+             bucket TEXT NOT NULL, client_key TEXT NOT NULL, ts REAL NOT NULL)''')
+        conn.execute('CREATE INDEX IF NOT EXISTS idx_rate_limits ON rate_limits (bucket, client_key, ts)')
         admin_name = os.environ.get('ADMIN_USERNAME','').strip().lower()
         admin_password = os.environ.get('ADMIN_PASSWORD','')
         if admin_name and len(admin_password) >= 12:
@@ -339,6 +358,32 @@ def admin_required(f):
     return wrapper
 
 
+def check_rate_limit(bucket):
+    limit, window = RATE_LIMITS[bucket]
+    now = time.time()
+    cutoff = now - window
+    key = request.remote_addr or 'unknown'
+    with connection() as conn:
+        conn.execute('DELETE FROM rate_limits WHERE bucket=? AND ts<?', (bucket, cutoff))
+        rows = conn.execute(
+            'SELECT ts FROM rate_limits WHERE bucket=? AND client_key=? ORDER BY ts ASC',
+            (bucket, key),
+        ).fetchall()
+        if len(rows) >= limit:
+            retry_after = max(1, int(window - (now - rows[0]['ts'])))
+            return False, retry_after
+        conn.execute('INSERT INTO rate_limits (bucket, client_key, ts) VALUES (?,?,?)', (bucket, key, now))
+    return True, 0
+
+
+@app.after_request
+def security_headers(resp):
+    resp.headers.setdefault('X-Content-Type-Options', 'nosniff')
+    resp.headers.setdefault('X-Frame-Options', 'DENY')
+    resp.headers.setdefault('Referrer-Policy', 'strict-origin-when-cross-origin')
+    return resp
+
+
 @app.before_request
 def check_csrf():
     # CSRF protection for cookie-authenticated JSON mutations.
@@ -357,6 +402,11 @@ def session_info():
 
 @app.post('/api/register')
 def register():
+    allowed, retry_after = check_rate_limit('register')
+    if not allowed:
+        resp = jsonify(error='Too many registration attempts. Please try again later.')
+        resp.headers['Retry-After'] = str(retry_after)
+        return resp, 429
     try:
         data=body()
         username=str(data.get('username','')).strip().lower()
@@ -377,6 +427,11 @@ def register():
 
 @app.post('/api/login')
 def login():
+    allowed, retry_after = check_rate_limit('login')
+    if not allowed:
+        resp = jsonify(error='Too many login attempts. Please try again later.')
+        resp.headers['Retry-After'] = str(retry_after)
+        return resp, 429
     try: data=body()
     except ValueError as exc: return jsonify(error=str(exc)),400
     username=str(data.get('username','')).strip().lower()
@@ -448,7 +503,27 @@ def su2_image(case, name):
     path = os.path.join(SU2_DIR, case, name)
     if not os.path.isfile(path):
         return jsonify(error='Not yet simulated.'), 404
-    return send_file(path, mimetype='image/png')
+    dl = request.args.get('download') == '1'
+    return send_file(path, mimetype='image/png', as_attachment=dl, download_name=f'{case}_{name}' if dl else None)
+
+DOWNLOAD_FILES = {
+    'naca0012_dat': (DAT_PATH, 'text/plain', 'naca0012.dat'),
+    'pg_csv': (CP_CSV_PATH, 'text/csv', 'NACA0012_PG_Results.csv'),
+    'su2_m080_history': (os.path.join(SU2_DIR, 'M080', 'history.csv'), 'text/csv', 'SU2_M080_history.csv'),
+    'su2_m080_surface': (os.path.join(SU2_DIR, 'M080', 'surface_flow.csv'), 'text/csv', 'SU2_M080_surface_flow.csv'),
+    'su2_m085_history': (os.path.join(SU2_DIR, 'M085', 'history.csv'), 'text/csv', 'SU2_M085_history.csv'),
+    'su2_m085_surface': (os.path.join(SU2_DIR, 'M085', 'surface_flow.csv'), 'text/csv', 'SU2_M085_surface_flow.csv'),
+}
+
+@app.get('/api/download/<key>')
+def download_project_file(key):
+    entry = DOWNLOAD_FILES.get(key)
+    if not entry:
+        return jsonify(error='Unknown file.'), 404
+    path, mime, fname = entry
+    if not os.path.isfile(path):
+        return jsonify(error='Not yet simulated.'), 404
+    return send_file(path, mimetype=mime, as_attachment=True, download_name=fname)
 
 @app.get('/api/reference')
 def reference_data():

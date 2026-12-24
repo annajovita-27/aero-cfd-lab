@@ -8,15 +8,325 @@
 <script src="/static/script.js" defer></script>
 </head>
 <body>
-<header><h2>AERO | CFD LAB</h2><nav aria-label="Main navigation"><a href="#home">Home</a><a href="#geometry">Geometry</a><a href="#methodology">Methodology</a><a href="#analysis">Analysis</a><a href="#results">Results</a><a href="#su2">SU2</a><a href="#account">Account</a><a href="#adminPanel" id="adminNav" hidden>Admin</a></nav></header>
-<section id="home" class="hero"><div class="eyebrow">INTERACTIVE AERODYNAMIC RESEARCH</div><h1>NACA 0012 AIRFOIL</h1><div class="airfoil-info"><h2>Symmetrical Airfoil Profile</h2><p>12% maximum thickness relative to chord length.</p><svg viewBox="0 0 600 160" role="img" aria-label="Illustrative symmetrical airfoil"><path d="M30 80 C150 20 350 20 570 80 C350 140 150 140 30 80Z" fill="#55c2ff" stroke="#164c78" stroke-width="3"/></svg></div><h2>Educational Aerodynamic Analysis</h2><p>Explore lift, drag, pressure concepts and compressibility with a Python backend and interactive graphs.</p><a href="#analysis" class="btn">Start Analysis</a></section>
-<section id="about"><h2>About the Project</h2><p>Investigating lift coefficient, drag coefficient, dynamic pressure, forces per unit span, and L/D ratio for educational scenarios.</p></section>
-<section id="geometry"><h2>Airfoil Geometry &amp; Freestream Reference</h2><div class="card"><h3>NACA 0012 Profile <small id="geoStatus">(Theory equation)</small></h3><p class="mono">y<sub>t</sub> = 5·0.12·(0.2969√x − 0.1260x − 0.3516x² + 0.2843x³ − 0.1015x⁴)</p><div class="plot plot-airfoil"><canvas id="geometryChart"></canvas></div></div><h3 class="subhead">Freestream Conditions Table <small>(Theory — ISA sea level: T = 288.15 K, p = 101325 Pa, γ = 1.4, R = 287, α = 2°, c = 1 m)</small></h3><div class="table-wrapper"><table><thead><tr><th>Mach</th><th>V (m/s, Theory)</th><th>ρ (kg/m³, Theory)</th><th>q (Pa, Theory)</th><th>Cp* (Theory)</th><th>PG Factor (Theory)</th><th>CL (Theory / PG)</th><th>XFOIL</th><th>SU2</th></tr></thead><tbody id="freestreamBody"><tr><td colspan="9">Loading freestream table...</td></tr></tbody></table></div></section>
-<section id="methodology"><h2>Methodology</h2><ol><li>Derive ISA sea-level freestream properties (velocity, density, dynamic pressure, and isentropic critical Cp*) from Mach (T = 288.15 K, p = 101325 Pa, γ = 1.4, R = 287).</li><li>Plot NACA 0012 geometry from the exact thickness equation (plus optional <code>data/naca0012.dat</code> overlay).</li><li>Evaluate thin-airfoil + Prandtl-Glauert lift theory for M = 0.30, 0.50, and 0.70 (warning that 0.70 exceeds Mcr ≈ 0.64). Drag curve is illustrative only.</li><li>Load XFOIL inviscid and Prandtl-Glauert Cp data from <code>data/NACA0012_PG_Results.csv</code> when present (TE → upper → LE → lower → TE, inverted y-axis); otherwise show "Not yet simulated".</li><li>Flag transonic cases (M = 0.80, 0.85) as requiring SU2 (SU2 results pending). Save comparison cases in SQLite and export CSV.</li></ol></section>
-<section id="account"><h2>Account</h2><p>Everyone can run analyses without logging in. Sign in to save, view, and export your own results.</p><div class="account-layout"><div class="card"><h3 id="accountTitle">Sign in or create an account</h3><p id="loggedInAs">Not signed in.</p><form id="authForm"><label for="username">Username</label><input id="username" autocomplete="username" minlength="3" maxlength="30" required><label for="password">Password</label><input id="password" type="password" autocomplete="current-password" minlength="12" required><button class="btn" type="submit" id="loginBtn">Log in</button><button class="btn dark" type="button" id="registerBtn">Create account</button></form><button class="btn dark" type="button" id="logoutBtn" hidden>Log out</button><p class="status" id="authStatus" role="status" aria-live="polite"></p></div></div></section><section id="analysis"><h2>Interactive Aerodynamic Analysis</h2><p class="notice"><strong>ISA sea-level theory calculator.</strong> Velocity, density, and dynamic pressure are derived from Mach (T = 288.15 K, p = 101325 Pa, γ = 1.4, R = 287). Lift uses thin-airfoil + Prandtl-Glauert theory (M ≤ 0.70 only; M 0.70 exceeds Mcr ≈ 0.64). M 0.80 and 0.85 require SU2. Drag curve is <strong>illustrative</strong> only, not a project result. Cp reads <code>data/NACA0012_PG_Results.csv</code> when present.</p>
-<div class="analysis-container"><form id="inputForm" class="card"><h3>Flow Parameters</h3><label for="alpha">Angle of Attack (degrees)</label><input id="alpha" name="alpha" type="number" min="-10" max="10" step="0.5" value="2" required><label for="mach">Mach Number</label><select id="mach" name="mach"><option value="0.30">Mach 0.30 (PG Theory)</option><option value="0.50">Mach 0.50 (PG Theory)</option><option value="0.70">Mach 0.70 (PG Theory, &gt; Mcr ≈ 0.64)</option><option value="0.80">Mach 0.80 (requires SU2)</option><option value="0.85">Mach 0.85 (requires SU2)</option></select><label for="velocity">Freestream Velocity (m/s, ISA derived)</label><input id="velocity" name="velocity" type="text" value="--" readonly><label for="density">Air Density (kg/m³, ISA derived)</label><input id="density" name="density" type="text" value="--" readonly><label for="chord">Chord Length (m)</label><input id="chord" name="chord" type="number" min="0.001" max="100" step="any" value="1" required><label for="reynolds">Reynolds Number (illustrative drag only)</label><input id="reynolds" name="reynolds" type="number" min="1000" max="1000000000" step="any" value="1000000" required><button class="btn full" type="submit">Run Analysis</button><button class="btn dark full" id="compareBtn" type="button">Save Comparison Case</button><button class="btn dark full" id="downloadBtn" type="button">Download CSV</button></form>
-<div class="card"><h3>Aerodynamic Results</h3><div class="result-grid"><div class="result-box"><span>CL (Theory / PG)</span><strong id="clResult">--</strong></div><div class="result-box"><span>Incompressible CL (Theory)</span><strong id="clIncompressible">--</strong></div><div class="result-box"><span>PG-Corrected CL (Theory)</span><strong id="clCorrected">--</strong></div><div class="result-box"><span>PG Factor (Theory)</span><strong id="pgFactor">--</strong></div><div class="result-box"><span>CD (illustrative)</span><strong id="cdResult">--</strong></div><div class="result-box"><span>L/D (illustrative)</span><strong id="ldResult">--</strong></div><div class="result-box"><span>Dynamic Pressure (ISA)</span><strong id="qResult">--</strong></div><div class="result-box"><span>Lift / Unit Span (Theory)</span><strong id="liftResult">--</strong></div><div class="result-box"><span>Drag / Unit Span (illustrative)</span><strong id="dragResult">--</strong></div></div><p id="status" class="status" role="status" aria-live="polite">Enter parameters and run analysis.</p></div></div></section>
-<section id="results"><h2>Analysis Graphs</h2><div class="graph-container"><div class="card"><h3>1. Pressure Coefficient (Cp) <small id="cpSource">(XFOIL / PG CSV)</small></h3><p id="cpMessage" class="status">Checking data/NACA0012_PG_Results.csv...</p><div class="plot"><canvas id="cpChart"></canvas></div></div><div class="card"><h3>2. Critical Cp* vs Mach <small>(Theory — isentropic)</small></h3><div class="plot"><canvas id="cpCritChart"></canvas></div></div><div class="card"><h3>3. Lift Coefficient (CL) <small>(Theory)</small></h3><div class="plot"><canvas id="clChart"></canvas></div></div><div class="card"><h3>4. Drag Coefficient (CD) <small>(illustrative)</small></h3><div class="plot"><canvas id="cdChart"></canvas></div></div><div class="card"><h3>5. Mach Number Comparison <small>(Theory; 0.80/0.85 require SU2)</small></h3><p>Incompressible and Prandtl-Glauert corrected lift across the five project Mach numbers.</p><div class="plot"><canvas id="machChart"></canvas></div></div></div><h2>Saved Comparison Cases</h2><p>Cases are stored on the Python server in a local SQLite database.</p><div class="table-wrapper"><table><thead><tr><th>ID</th><th>AoA (°)</th><th>Velocity</th><th>Reynolds</th><th>Mach</th><th>CL (Theory)</th><th>CD (illustrative)</th><th>L/D (illustrative)</th><th>Action</th></tr></thead><tbody id="comparisonBody"><tr><td colspan="9">No saved cases.</td></tr></tbody></table></div></section>
-<section id="su2"><h2>SU2 Transonic Euler Results <small>(M = 0.80, 0.85 | α = 2° | data/su2/)</small></h2><p class="notice"><strong>Offline Google Colab run.</strong> Use <code>su2/colab_run_su2.py</code> with SU2 v8.6.0 configs (<code>su2/inv_NACA0012_M080.cfg</code>, <code>inv_NACA0012_M085.cfg</code>) and extract outputs into <code>data/su2/M080</code> and <code>data/su2/M085</code>. Status is marked <strong>Converged</strong> only when density residual drops ≥ 4 orders and CL, CD are stable (last 20%, min 20 iters: ΔCL ≤ 1e-3, ΔCD ≤ 5e-4).</p><div class="analysis-container" id="su2Summary"><div class="card"><h3>SU2 M080 (M = 0.80)</h3><p class="status">Not yet simulated</p></div><div class="card"><h3>SU2 M085 (M = 0.85)</h3><p class="status">Not yet simulated</p></div></div><div class="su2-controls"><label for="su2CaseSelect">Inspect SU2 Case</label><select id="su2CaseSelect"><option value="M080">M080 (Mach 0.80)</option><option value="M085">M085 (Mach 0.85)</option></select></div><div class="graph-container"><div class="card"><h3>SU2 Surface Cp <small id="su2CpStatus">(Not yet simulated)</small></h3><div class="plot"><canvas id="su2CpChart"></canvas></div></div><div class="card"><h3>SU2 Density Residual (log₁₀ RMS ρ) <small id="su2ResStatus">(Not yet simulated)</small></h3><div class="plot"><canvas id="su2ResChart"></canvas></div></div><div class="card"><h3>SU2 Contours (Mach / Pressure / Velocity)</h3><div id="su2Contours" class="contour-grid"><p class="status">Not yet simulated.</p></div></div></div></section>
-<section id="adminPanel" hidden><h2>Private Administrator Dashboard</h2><p>Accessible only to the administrator. Displays the latest 100 accounts and saved cases.</p><div class="card"><h3 id="adminCount">Admin overview</h3><h4>Registered accounts</h4><div id="adminUsers"></div><h4>Recent saved cases</h4><div id="adminCases"></div></div></section><footer>NACA 0012 Research Lab | Educational estimates, not validated CFD</footer>
-</body></html>
+<header>
+  <a class="brand" href="#home">AERO <span>|</span> CFD LAB</a>
+  <button class="nav-toggle" id="navToggle" type="button" aria-label="Toggle navigation" aria-expanded="false">☰</button>
+  <nav id="mainNav" aria-label="Main navigation">
+    <a href="#home" data-view="home">Home</a>
+    <a href="#theory" data-view="theory">Theory</a>
+    <a href="#calculator" data-view="calculator">Calculator</a>
+    <a href="#geometry" data-view="geometry">Geometry</a>
+    <a href="#results" data-view="results">Results</a>
+    <a href="#compare" data-view="compare">Compare</a>
+    <a href="#about" data-view="about">About</a>
+    <a href="#account" data-view="account">Account</a>
+    <a href="#adminPanel" data-view="adminPanel" id="adminNav" hidden>Admin</a>
+  </nav>
+</header>
+
+<main>
+<section id="home" class="view hero">
+  <div class="eyebrow">NACA 0012 AERODYNAMIC RESEARCH PLATFORM</div>
+  <h1>Subsonic to Transonic Airfoil Analysis</h1>
+  <p>Unified comparison of thin-airfoil + Prandtl-Glauert <strong>Theory</strong>, <strong>XFOIL-based PG</strong> pressure distributions, and <strong>SU2 v8.6.0 Euler</strong> transonic simulations.</p>
+  <div class="hero-actions">
+    <a href="#calculator" class="btn">Open Calculator</a>
+    <a href="#compare" class="btn outline">Compare All 5 Machs</a>
+    <a href="#results" class="btn outline">View Results</a>
+  </div>
+  <div class="fact-strip">
+    <div class="fact"><span>Airfoil</span><strong>NACA 0012</strong></div>
+    <div class="fact"><span>Angle of Attack</span><strong>α = 2.0°</strong></div>
+    <div class="fact"><span>Chord</span><strong>c = 1.0 m</strong></div>
+    <div class="fact"><span>ISA Sea Level</span><strong>288.15 K · 101325 Pa</strong></div>
+    <div class="fact"><span>Mach Sweep</span><strong>0.30 · 0.50 · 0.70 · 0.80 · 0.85</strong></div>
+  </div>
+  <div class="quick-grid">
+    <a href="#theory" class="card link-card"><h3>Theory</h3><p>Governing equations, ISA relations, PG correction, and critical Mach limits.</p></a>
+    <a href="#geometry" class="card link-card"><h3>Geometry</h3><p>Exact NACA 0012 profile, coordinate overlay, and freestream table.</p></a>
+    <a href="#results" class="card link-card"><h3>Results</h3><p>XFOIL-based PG Cp curves, SU2 residuals, contours, and downloads.</p></a>
+    <a href="#compare" class="card link-card"><h3>Compare</h3><p>Side-by-side 5-Mach matrix labeled Theory, XFOIL-based PG, or SU2.</p></a>
+  </div>
+</section>
+
+<section id="theory" class="view" hidden>
+  <div class="section-head">
+    <h2>Theory &amp; Methodology</h2>
+    <p>Analytical basis and numerical workflow separating subcritical theory from transonic CFD.</p>
+  </div>
+  <div class="grid-2">
+    <div class="card">
+      <h3>ISA Sea-Level Freestream <span class="badge theory">Theory</span></h3>
+      <p class="eq">a = √(γ · R · T) = √(1.4 × 287 × 288.15) ≈ 340.26 m/s</p>
+      <p class="eq">ρ = p / (R · T) = 101325 / (287 × 288.15) ≈ 1.2252 kg/m³</p>
+      <p class="eq">V = M · a, &nbsp; q = ½ · ρ · V² = ½ · γ · p · M²</p>
+      <p>All freestream properties are derived directly from Mach number; they cannot contradict one another.</p>
+    </div>
+    <div class="card">
+      <h3>Thin-Airfoil &amp; Prandtl-Glauert <span class="badge theory">Theory</span></h3>
+      <p class="eq">C<sub>L</sub> = (2π · α<sub>rad</sub>) / √(1 − M²)</p>
+      <p>Applied strictly to subsonic cases <strong>M = 0.30, 0.50, 0.70</strong> with no artificial Reynolds adjustment. Because <strong>M = 0.70 &gt; M<sub>cr</sub> ≈ 0.64</strong>, linear PG theory is flagged as exceeding its subcritical limit.</p>
+      <p>For transonic cases <strong>M = 0.80, 0.85</strong>, shock waves invalidate linear theory; results are obtained from <strong>SU2 Euler</strong> CFD.</p>
+    </div>
+    <div class="card">
+      <h3>Critical Pressure Coefficient <span class="badge theory">Theory</span></h3>
+      <p class="eq">C<sub>p</sub>* = (2 / γM²) · [ ((2 + (γ−1)M²) / (γ+1))<sup>γ/(γ−1)</sup> − 1 ]</p>
+      <p>Marks the local sonic boundary (M<sub>local</sub> = 1). Plotted on Cp charts for M ≥ 0.50 without compressing the data-scaled y-axis.</p>
+    </div>
+    <div class="card">
+      <h3>Workflow &amp; Sources</h3>
+      <ol>
+        <li>Generate NACA 0012 geometry from the exact 4-digit thickness equation (plus optional <code>data/naca0012.dat</code>).</li>
+        <li>Load <strong>XFOIL-based PG</strong> inviscid Cp curves from <code>data/NACA0012_PG_Results.csv</code> (TE→upper→LE→lower→TE).</li>
+        <li>Run <strong>SU2 v8.6.0</strong> Euler offline via <code>su2/colab_run_su2.py</code> for M = 0.80, 0.85.</li>
+        <li>Mark SU2 <strong>Converged</strong> only when log₁₀ RMS(ρ) drops ≥ 4 orders and tail ΔCL ≤ 1e-3, ΔCD ≤ 5e-4.</li>
+      </ol>
+      <p class="muted">Note: the calculator drag curve is explicitly <strong>illustrative</strong> only and not a project CFD result.</p>
+    </div>
+  </div>
+</section>
+
+<section id="calculator" class="view" hidden>
+  <div class="section-head">
+    <h2>Interactive Calculator</h2>
+    <p>ISA sea-level theory calculator. Velocity, density, and dynamic pressure are derived from Mach. Drag/L-D are <strong>illustrative</strong> only; M = 0.80 and 0.85 require SU2.</p>
+  </div>
+  <div class="grid-2">
+    <form id="inputForm" class="card">
+      <h3>Flow Parameters</h3>
+      <label for="alpha">Angle of Attack (°)</label>
+      <input id="alpha" name="alpha" type="number" min="-10" max="10" step="0.5" value="2" required>
+      <label for="mach">Mach Number</label>
+      <select id="mach" name="mach">
+        <option value="0.30">Mach 0.30 (Theory / PG)</option>
+        <option value="0.50">Mach 0.50 (Theory / PG)</option>
+        <option value="0.70">Mach 0.70 (Theory / PG, &gt; Mcr ≈ 0.64)</option>
+        <option value="0.80">Mach 0.80 (requires SU2)</option>
+        <option value="0.85">Mach 0.85 (requires SU2)</option>
+      </select>
+      <label for="velocity">Freestream Velocity (m/s, ISA derived)</label>
+      <input id="velocity" name="velocity" type="text" value="--" readonly>
+      <label for="density">Air Density (kg/m³, ISA derived)</label>
+      <input id="density" name="density" type="text" value="--" readonly>
+      <label for="chord">Chord Length (m)</label>
+      <input id="chord" name="chord" type="number" min="0.001" max="100" step="any" value="1" required>
+      <label for="reynolds">Reynolds Number (illustrative drag only)</label>
+      <input id="reynolds" name="reynolds" type="number" min="1000" max="1000000000" step="any" value="1000000" required>
+      <div class="btn-stack">
+        <button class="btn full" type="submit">Run Analysis</button>
+        <button class="btn dark full" id="compareBtn" type="button">Save Comparison Case</button>
+        <button class="btn outline-dark full" id="downloadBtn" type="button">Download My Cases CSV</button>
+      </div>
+    </form>
+    <div class="card">
+      <h3>Computed Results</h3>
+      <div class="result-grid">
+        <div class="result-box"><span>CL (Theory / PG)</span><strong id="clResult">--</strong></div>
+        <div class="result-box"><span>Incompressible CL (Theory)</span><strong id="clIncompressible">--</strong></div>
+        <div class="result-box"><span>PG-Corrected CL (Theory)</span><strong id="clCorrected">--</strong></div>
+        <div class="result-box"><span>PG Factor (Theory)</span><strong id="pgFactor">--</strong></div>
+        <div class="result-box"><span>CD (illustrative)</span><strong id="cdResult">--</strong></div>
+        <div class="result-box"><span>L/D (illustrative)</span><strong id="ldResult">--</strong></div>
+        <div class="result-box"><span>Dynamic Pressure (Theory / ISA)</span><strong id="qResult">--</strong></div>
+        <div class="result-box"><span>Lift / Span (Theory)</span><strong id="liftResult">--</strong></div>
+        <div class="result-box"><span>Drag / Span (illustrative)</span><strong id="dragResult">--</strong></div>
+      </div>
+      <p id="status" class="status" role="status" aria-live="polite">Enter parameters and run analysis.</p>
+    </div>
+  </div>
+  <div class="graph-grid">
+    <div class="card">
+      <div class="card-head"><h3>CL vs Angle of Attack <small>(Theory)</small></h3><button class="btn-sm" data-dl-plot="clChart" data-dl-name="naca0012_cl_theory.png" type="button">Download PNG</button></div>
+      <div class="plot"><canvas id="clChart"></canvas></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h3>CD vs Angle of Attack <small>(illustrative)</small></h3><button class="btn-sm" data-dl-plot="cdChart" data-dl-name="naca0012_cd_illustrative.png" type="button">Download PNG</button></div>
+      <div class="plot"><canvas id="cdChart"></canvas></div>
+    </div>
+  </div>
+  <div class="card mt">
+    <div class="card-head"><h3>Saved Comparison Cases <small>(SQLite, private to your account)</small></h3></div>
+    <div class="table-wrapper"><table><thead><tr><th>ID</th><th>AoA (°)</th><th>Velocity</th><th>Reynolds</th><th>Mach</th><th>CL (Theory)</th><th>CD (illustrative)</th><th>L/D (illustrative)</th><th>Action</th></tr></thead><tbody id="comparisonBody"><tr><td colspan="9">Log in to view your saved cases.</td></tr></tbody></table></div>
+  </div>
+</section>
+
+<section id="geometry" class="view" hidden>
+  <div class="section-head">
+    <h2>Airfoil Geometry &amp; Freestream Conditions</h2>
+    <p>Exact analytical NACA 0012 profile overlaid with <code>data/naca0012.dat</code> when available.</p>
+  </div>
+  <div class="card">
+    <div class="card-head">
+      <h3>NACA 0012 Profile <small id="geoStatus">(Theory equation)</small></h3>
+      <div class="btn-row">
+        <button class="btn-sm" data-dl-plot="geometryChart" data-dl-name="naca0012_geometry.png" type="button">Download Plot PNG</button>
+        <a class="btn-sm link-btn" href="/api/download/naca0012_dat">Download naca0012.dat</a>
+      </div>
+    </div>
+    <p class="mono">y<sub>t</sub> = 5·0.12·(0.2969√x − 0.1260x − 0.3516x² + 0.2843x³ − 0.1015x⁴)</p>
+    <div class="plot plot-airfoil"><canvas id="geometryChart"></canvas></div>
+  </div>
+  <div class="card mt">
+    <h3>Freestream Conditions Table <small>(Theory — ISA sea level: T = 288.15 K, p = 101325 Pa, γ = 1.4, R = 287, α = 2°, c = 1 m)</small></h3>
+    <div class="table-wrapper"><table><thead><tr><th>Mach</th><th>V (m/s, Theory)</th><th>ρ (kg/m³, Theory)</th><th>q (Pa, Theory)</th><th>Cp* (Theory)</th><th>PG Factor (Theory)</th><th>CL (Theory / PG)</th><th>XFOIL-based PG</th><th>SU2</th></tr></thead><tbody id="freestreamBody"><tr><td colspan="9">Loading freestream table...</td></tr></tbody></table></div>
+  </div>
+</section>
+
+<section id="results" class="view" hidden>
+  <div class="section-head">
+    <h2>Simulation &amp; Analysis Results</h2>
+    <p>XFOIL-based Prandtl-Glauert pressure distributions, critical Cp* theory curve, and SU2 v8.6.0 transonic Euler outputs.</p>
+  </div>
+  <div class="card">
+    <div class="card-head">
+      <h3>XFOIL-based PG Pressure Coefficient (Cp) <small id="cpSource">(XFOIL-based PG CSV)</small></h3>
+      <div class="btn-row">
+        <button class="btn-sm" data-dl-plot="cpChart" data-dl-name="naca0012_xfoil_pg_cp.png" type="button">Download Plot PNG</button>
+        <a class="btn-sm link-btn" href="/api/download/pg_csv">Download PG CSV</a>
+      </div>
+    </div>
+    <p id="cpMessage" class="status">Checking data/NACA0012_PG_Results.csv...</p>
+    <div class="plot"><canvas id="cpChart"></canvas></div>
+  </div>
+  <div class="card mt">
+    <div class="card-head">
+      <h3>Critical Cp* vs Mach <small>(Theory — isentropic)</small></h3>
+      <button class="btn-sm" data-dl-plot="cpCritChart" data-dl-name="naca0012_cp_crit.png" type="button">Download Plot PNG</button>
+    </div>
+    <div class="plot"><canvas id="cpCritChart"></canvas></div>
+  </div>
+  <div class="card mt">
+    <div class="card-head">
+      <h3>SU2 v8.6.0 Transonic Euler Outputs <small>(M = 0.80, 0.85 | α = 2° | offline Colab run)</small></h3>
+      <div class="btn-row">
+        <a class="btn-sm link-btn" href="/api/download/su2_m080_history">M080 history.csv</a>
+        <a class="btn-sm link-btn" href="/api/download/su2_m080_surface">M080 surface.csv</a>
+        <a class="btn-sm link-btn" href="/api/download/su2_m085_history">M085 history.csv</a>
+        <a class="btn-sm link-btn" href="/api/download/su2_m085_surface">M085 surface.csv</a>
+      </div>
+    </div>
+    <div class="grid-2" id="su2Summary">
+      <div class="subcard"><h3>SU2 M080 (M = 0.80)</h3><p class="status">Not yet simulated</p></div>
+      <div class="subcard"><h3>SU2 M085 (M = 0.85)</h3><p class="status">Not yet simulated</p></div>
+    </div>
+    <div class="su2-controls"><label for="su2CaseSelect">Inspect SU2 Case</label><select id="su2CaseSelect"><option value="M080">M080 (Mach 0.80)</option><option value="M085">M085 (Mach 0.85)</option></select></div>
+    <div class="graph-grid">
+      <div class="subcard">
+        <div class="card-head"><h3>SU2 Surface Cp <small id="su2CpStatus">(Not yet simulated)</small></h3><button class="btn-sm" data-dl-plot="su2CpChart" data-dl-name="su2_surface_cp.png" type="button">Download PNG</button></div>
+        <div class="plot"><canvas id="su2CpChart"></canvas></div>
+      </div>
+      <div class="subcard">
+        <div class="card-head"><h3>SU2 Density Residual <small id="su2ResStatus">(Not yet simulated)</small></h3><button class="btn-sm" data-dl-plot="su2ResChart" data-dl-name="su2_residual.png" type="button">Download PNG</button></div>
+        <div class="plot"><canvas id="su2ResChart"></canvas></div>
+      </div>
+    </div>
+    <h3 class="subhead">SU2 Flow Field Contours (Mach / Pressure / Velocity)</h3>
+    <div id="su2Contours" class="contour-grid"><p class="status">Not yet simulated.</p></div>
+  </div>
+</section>
+
+<section id="compare" class="view" hidden>
+  <div class="section-head">
+    <h2>5-Mach Comparison Matrix</h2>
+    <p>Every value is explicitly labeled by source: <span class="badge theory">Theory</span> <span class="badge xfoil">XFOIL-based PG</span> <span class="badge su2">SU2</span></p>
+  </div>
+  <div class="card">
+    <div class="card-head">
+      <h3>All Five Project Mach Numbers (α = 2°, c = 1 m, ISA sea level)</h3>
+      <div class="btn-row">
+        <a class="btn-sm link-btn" href="/api/download/pg_csv">PG CSV</a>
+        <a class="btn-sm link-btn" href="/api/download/su2_m080_surface">M080 CSV</a>
+        <a class="btn-sm link-btn" href="/api/download/su2_m085_surface">M085 CSV</a>
+      </div>
+    </div>
+    <div class="table-wrapper">
+      <table>
+        <thead><tr><th>Mach</th><th>Regime</th><th>CL (Source)</th><th>CD (Source)</th><th>PG Factor (Theory)</th><th>Cp* (Theory)</th><th>Cp min / max (Source)</th><th>Status</th></tr></thead>
+        <tbody id="compareMatrixBody"><tr><td colspan="8">Loading comparison matrix...</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+  <div class="graph-grid mt">
+    <div class="card">
+      <div class="card-head"><h3>Lift Coefficient Across All 5 Machs <small>(Theory vs SU2)</small></h3><button class="btn-sm" data-dl-plot="machChart" data-dl-name="naca0012_mach_cl_comparison.png" type="button">Download Plot PNG</button></div>
+      <div class="plot"><canvas id="machChart"></canvas></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h3>Peak Suction Cp min vs Critical Cp* <small>(XFOIL-based PG, SU2 &amp; Theory)</small></h3><button class="btn-sm" data-dl-plot="cpMinChart" data-dl-name="naca0012_cp_min_comparison.png" type="button">Download Plot PNG</button></div>
+      <div class="plot"><canvas id="cpMinChart"></canvas></div>
+    </div>
+  </div>
+</section>
+
+<section id="about" class="view" hidden>
+  <div class="section-head">
+    <h2>About &amp; Limitations</h2>
+    <p>Scope, solver provenance, and scientific limitations of this NACA 0012 research website.</p>
+  </div>
+  <div class="grid-2">
+    <div class="card">
+      <h3>Project Scope</h3>
+      <p>This Flask + SQLite application compares aerodynamic behavior of the symmetrical NACA 0012 airfoil at <strong>α = 2°</strong>, <strong>c = 1 m</strong>, ISA sea-level conditions (<strong>T = 288.15 K, p = 101325 Pa</strong>) across five Mach numbers: <strong>0.30, 0.50, 0.70, 0.80, 0.85</strong>.</p>
+      <ul>
+        <li><strong>Theory:</strong> Thin-airfoil lift with Prandtl-Glauert correction (M ≤ 0.70) and isentropic Cp*.</li>
+        <li><strong>XFOIL-based PG:</strong> Subsonic inviscid Cp distributions loaded from <code>data/NACA0012_PG_Results.csv</code>.</li>
+        <li><strong>SU2 v8.6.0 Euler:</strong> Transonic inviscid solutions generated offline in Google Colab (<code>data/su2/M080</code>, <code>M085</code>).</li>
+        <li><strong>Calculator Drag:</strong> Illustrative curve only; not a validated project drag result.</li>
+      </ul>
+    </div>
+    <div class="card warning-card">
+      <h3>Limitations</h3>
+      <ul>
+        <li><strong>Inviscid only:</strong> Both XFOIL-based PG and SU2 Euler omit viscosity, boundary layers, skin-friction drag, and flow separation.</li>
+        <li><strong>Single mesh:</strong> SU2 results use one QuickStart mesh (<code>mesh_NACA0012_inv.su2</code>).</li>
+        <li><strong>No mesh-independence study:</strong> Discretization uncertainty from grid refinement has not been quantified.</li>
+        <li><strong>No experimental validation:</strong> No wind-tunnel test data are included or compared against these results.</li>
+      </ul>
+      <p class="muted">Do not use these outputs for aircraft design, flight certification, or safety-critical engineering decisions.</p>
+    </div>
+  </div>
+</section>
+
+<section id="account" class="view" hidden>
+  <div class="section-head">
+    <h2>Account</h2>
+    <p>Everyone can explore theory, results, and comparisons without logging in. Sign in to save, manage, and export your own calculator cases.</p>
+  </div>
+  <div class="account-layout">
+    <div class="card">
+      <h3 id="accountTitle">Sign in or create an account</h3>
+      <p id="loggedInAs">Not signed in.</p>
+      <form id="authForm">
+        <label for="username">Username</label>
+        <input id="username" autocomplete="username" minlength="3" maxlength="30" required>
+        <label for="password">Password</label>
+        <input id="password" type="password" autocomplete="current-password" minlength="12" required>
+        <div class="btn-row">
+          <button class="btn" type="submit" id="loginBtn">Log in</button>
+          <button class="btn dark" type="button" id="registerBtn">Create account</button>
+        </div>
+      </form>
+      <button class="btn dark" type="button" id="logoutBtn" hidden>Log out</button>
+      <p class="status" id="authStatus" role="status" aria-live="polite"></p>
+    </div>
+  </div>
+</section>
+
+<section id="adminPanel" class="view" hidden>
+  <div class="section-head">
+    <h2>Administrator Dashboard</h2>
+    <p>Private administrator view displaying the latest 100 accounts and saved cases.</p>
+  </div>
+  <div class="card">
+    <h3 id="adminCount">Admin overview</h3>
+    <h4>Registered accounts</h4>
+    <div id="adminUsers"></div>
+    <h4>Recent saved cases</h4>
+    <div id="adminCases"></div>
+  </div>
+</section>
+</main>
+
+<footer>NACA 0012 Research Lab · Theory, XFOIL-based PG &amp; SU2 v8.6.0 Euler · Inviscid educational research prototype</footer>
+</body>
+</html>
