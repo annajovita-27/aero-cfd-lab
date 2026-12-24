@@ -55,18 +55,21 @@ function drawFreestream(ref) {
     {label:'Project Machs (Theory)',data:projPts,borderColor:'#ec8b26',backgroundColor:'#ec8b26',showLine:false,pointRadius:5},
   ],'Mach number','Critical Cp* (Theory)',true,{x:{type:'linear',min:0.3,max:0.9}});
 }
-function drawCp(cp, cpCrit) {
+function drawCp(cp, cpCrit, mach) {
   const palette = ['#164c78','#1686cf','#ec8b26','#2e8b57','#9b59b6','#c0392b'];
   const datasets = [];
+  const cpVals = [];
   if (cp && cp.available) {
     el('cpSource').textContent = `(${cp.source} — ${cp.row_count} pts)`;
     el('cpMessage').textContent = `Loaded columns: ${cp.columns.join(', ')} (split at LE into upper/lower; y-axis inverted).`;
     cp.columns.forEach((col, i) => {
       const color = palette[i % palette.length];
       if (cp.upper[col] && cp.upper[col].length) {
+        cp.upper[col].forEach(pt => { if (Number.isFinite(pt.y)) cpVals.push(pt.y); });
         datasets.push({label:`${col} (upper)`,data:cp.upper[col],borderColor:color,backgroundColor:color,showLine:true,pointRadius:0});
       }
       if (cp.lower[col] && cp.lower[col].length) {
+        cp.lower[col].forEach(pt => { if (Number.isFinite(pt.y)) cpVals.push(pt.y); });
         datasets.push({label:`${col} (lower)`,data:cp.lower[col],borderColor:color,backgroundColor:color,borderDash:[5,4],showLine:true,pointRadius:0});
       }
     });
@@ -74,13 +77,21 @@ function drawCp(cp, cpCrit) {
     el('cpSource').textContent = '(Not yet simulated)';
     el('cpMessage').textContent = cp ? cp.message : 'Not yet simulated.';
   }
-  if (typeof cpCrit === 'number' && Number.isFinite(cpCrit)) {
+  if (mach >= 0.5 && typeof cpCrit === 'number' && Number.isFinite(cpCrit)) {
     datasets.push({label:`Cp* Theory (${cpCrit.toFixed(3)})`,data:[{x:0,y:cpCrit},{x:1,y:cpCrit}],borderColor:'#b03a2e',backgroundColor:'#b03a2e',borderDash:[6,4],showLine:true,pointRadius:0});
   }
-  chart('cpChart','scatter',undefined,datasets,'x/c','Cp (inverted)',true,{x:{type:'linear',min:0,max:1}});
+  const yScale = {};
+  if (cpVals.length) {
+    const lo = Math.min(...cpVals);
+    const hi = Math.max(...cpVals);
+    const pad = Math.max(0.05, (hi - lo) * 0.08);
+    yScale.min = lo - pad;
+    yScale.max = hi + pad;
+  }
+  chart('cpChart','scatter',undefined,datasets,'x/c','Cp (inverted)',true,{x:{type:'linear',min:0,max:1},y:yScale});
 }
-function draw(c) {
-  drawCp(cpCache, c.cp_crit);
+function draw(c, mach) {
+  drawCp(cpCache, c.cp_crit, mach);
   chart('clChart','line',c.angles,[line('CL (Theory / PG)',c.cls,'#1686cf')],'Angle of attack (°)','CL (Theory)');
   chart('cdChart','line',c.angles,[line('CD (illustrative)',c.cds,'#ec8b26')],'Angle of attack (°)','CD (illustrative)');
   chart('machChart','bar',c.machs.map(m => m >= 0.8 ? `M ${m.toFixed(2)} (SU2)` : `Mach ${m.toFixed(2)}`),[
@@ -97,7 +108,7 @@ function show(r) {
   Object.entries(data).forEach(([id,v]) => el(id).textContent=v);
 }
 async function analyze() {
-  try {status('Calculating...');const data=await post('/api/analyze',inputs());show(data.results);draw(data.curves);
+  try {status('Calculating...');const data=await post('/api/analyze',inputs());show(data.results);draw(data.curves,data.results.mach);
     const warns=data.results.warnings||[];
     status(warns.length?warns.join(' '):'Theory (PG) complete. Drag is illustrative only.');}
   catch(error){status(error.message);}
