@@ -31,6 +31,110 @@ M_CR = 0.64
 DATA_DIR = os.path.join(ROOT, 'data')
 DAT_PATH = os.path.join(DATA_DIR, 'naca0012.dat')
 CP_CSV_PATH = os.path.join(DATA_DIR, 'NACA0012_PG_Results.csv')
+SU2_DIR = os.path.join(DATA_DIR, 'su2')
+SU2_CASES = {'M080': 0.80, 'M085': 0.85}
+SU2_IMAGES = ('mach_contour.png', 'pressure_contour.png', 'velocity_contour.png')
+
+
+def _clean_row(raw):
+    return {k.strip().strip('"').lower(): (v.strip() if isinstance(v, str) else v) for k, v in raw.items() if k}
+
+
+def load_su2_case(label):
+    mach = SU2_CASES[label]
+    case_dir = os.path.join(SU2_DIR, label)
+    hist_path = os.path.join(case_dir, 'history.csv')
+    surf_path = os.path.join(case_dir, 'surface_flow.csv')
+    vtu_path = os.path.join(case_dir, 'flow.vtu')
+    images = [f'/api/su2/{label}/image/{img}' for img in SU2_IMAGES if os.path.isfile(os.path.join(case_dir, img))]
+    image_map = {img.replace('_contour.png', ''): f'/api/su2/{label}/image/{img}'
+                 for img in SU2_IMAGES if os.path.isfile(os.path.join(case_dir, img))}
+    base = {
+        'case': label, 'mach': mach, 'source': f'SU2 (data/su2/{label})',
+        'available': False, 'status': 'Not yet simulated',
+        'has_history': os.path.isfile(hist_path),
+        'has_surface': os.path.isfile(surf_path),
+        'has_volume': os.path.isfile(vtu_path),
+        'images': image_map, 'image_count': len(images),
+        'cl': None, 'cd': None, 'residual_drop': None,
+        'cl_span': None, 'cd_span': None, 'iterations': 0,
+        'history': None, 'surface': None, 'cp_crit': cp_critical(mach),
+    }
+    if not os.path.isfile(hist_path):
+        return base
+    iters, rho, cls, cds = [], [], [], []
+    with open(hist_path, 'r', encoding='utf-8-sig', newline='') as f:
+        reader = csv.DictReader(f)
+        for idx, raw in enumerate(reader):
+            row = _clean_row(raw)
+            it_raw = row.get('inner_iter') or row.get('time_iter') or row.get('iter')
+            rho_raw = row.get('rms[rho]') or row.get('rms_rho') or row.get('rms_density')
+            cl_raw = row.get('cl')
+            cd_raw = row.get('cd')
+            try:
+                it_v = float(it_raw) if it_raw not in (None, '') else float(idx)
+                rho_v = float(rho_raw)
+                cl_v = float(cl_raw)
+                cd_v = float(cd_raw)
+            except (TypeError, ValueError):
+                continue
+            if all(math.isfinite(x) for x in (it_v, rho_v, cl_v, cd_v)):
+                iters.append(it_v); rho.append(rho_v); cls.append(cl_v); cds.append(cd_v)
+    if not rho:
+        base['status'] = 'Not yet simulated'
+        base['message'] = 'history.csv has no valid RMS[Rho]/CL/CD rows.'
+        return base
+    res_drop = rho[0] - rho[-1]
+    tail = max(20, len(cls) // 5)
+    enough = len(cls) >= 20
+    cl_span = (max(cls[-tail:]) - min(cls[-tail:])) if enough else None
+    cd_span = (max(cds[-tail:]) - min(cds[-tail:])) if enough else None
+    res_ok = res_drop >= 4.0
+    cl_ok = enough and cl_span <= 1e-3
+    cd_ok = enough and cd_span <= 5e-4
+    converged = res_ok and cl_ok and cd_ok
+    surface = None
+    if os.path.isfile(surf_path):
+        pts = []
+        with open(surf_path, 'r', encoding='utf-8-sig', newline='') as f:
+            reader = csv.DictReader(f)
+            for raw in reader:
+                row = _clean_row(raw)
+                xr = row.get('x') or row.get('x/c')
+                yr = row.get('y') or row.get('y/c')
+                cpr = row.get('pressure_coefficient') or row.get('cp')
+                try:
+                    xv = float(xr); cpv = float(cpr)
+                    yv = float(yr) if yr not in (None, '') else None
+                except (TypeError, ValueError):
+                    continue
+                if math.isfinite(xv) and math.isfinite(cpv):
+                    pts.append((xv, yv, cpv))
+        if pts:
+            if all(p[1] is not None for p in pts):
+                upper = sorted([{'x': p[0], 'y': p[2]} for p in pts if p[1] >= 0], key=lambda d: d['x'])
+                lower = sorted([{'x': p[0], 'y': p[2]} for p in pts if p[1] < 0], key=lambda d: d['x'])
+            else:
+                le_idx = min(range(len(pts)), key=lambda i: pts[i][0])
+                upper = sorted([{'x': p[0], 'y': p[2]} for p in pts[:le_idx + 1]], key=lambda d: d['x'])
+                lower = sorted([{'x': p[0], 'y': p[2]} for p in pts[le_idx:]], key=lambda d: d['x'])
+            surface = {'upper': upper, 'lower': lower, 'row_count': len(pts)}
+    # Downsample history for compact charting while preserving endpoints.
+    step = max(1, len(iters) // 300)
+    idx_list = sorted(set(list(range(0, len(iters), step)) + [len(iters) - 1]))
+    base.update({
+        'available': True,
+        'status': 'Converged' if converged else 'Not converged',
+        'checks': {'residual_drop_ge_4': res_ok, 'cl_stable': cl_ok, 'cd_stable': cd_ok},
+        'iterations': len(iters),
+        'cl': cls[-1], 'cd': cds[-1],
+        'residual_drop': res_drop,
+        'cl_span': cl_span, 'cd_span': cd_span,
+        'history': {'iter': [iters[i] for i in idx_list], 'rms_rho': [rho[i] for i in idx_list],
+                    'cl': [cls[i] for i in idx_list], 'cd': [cds[i] for i in idx_list]},
+        'surface': surface,
+    })
+    return base
 
 
 def naca0012_yt(x):
@@ -322,10 +426,24 @@ def geometry():
 def cp_data():
     return jsonify(load_cp_csv())
 
+@app.get('/api/su2')
+def su2_results():
+    return jsonify({label: load_su2_case(label) for label in SU2_CASES})
+
+@app.get('/api/su2/<case>/image/<name>')
+def su2_image(case, name):
+    if case not in SU2_CASES or name not in SU2_IMAGES:
+        return jsonify(error='Invalid SU2 image.'), 404
+    path = os.path.join(SU2_DIR, case, name)
+    if not os.path.isfile(path):
+        return jsonify(error='Not yet simulated.'), 404
+    return send_file(path, mimetype='image/png')
+
 @app.get('/api/reference')
 def reference_data():
     alpha = 2.0
     cp_avail = os.path.isfile(CP_CSV_PATH)
+    su2_statuses = {0.8: load_su2_case('M080')['status'], 0.85: load_su2_case('M085')['status']}
     rows = []
     for m in ALL_MACHS:
         v = m * ISA_A
@@ -342,7 +460,7 @@ def reference_data():
             'theory_status': 'Theory (PG)' if in_pg else 'requires SU2',
             'warning': f'> Mcr ({M_CR:.2f})' if (in_pg and m > M_CR) else ('Transonic' if not in_pg else ''),
             'xfoil_status': 'CSV loaded' if cp_avail else 'Not yet simulated',
-            'su2_status': 'Not yet simulated',
+            'su2_status': su2_statuses.get(m, 'N/A (subsonic PG)') if m not in su2_statuses else su2_statuses[m],
         })
     cp_crit_curve = [{'x': round(0.30 + i * 0.02, 2), 'y': cp_critical(0.30 + i * 0.02)} for i in range(31)]
     return jsonify(
