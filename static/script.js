@@ -5,11 +5,18 @@ const names = ['alpha', 'chord', 'reynolds', 'mach'];
 const VIEWS = ['home', 'theory', 'calculator', 'geometry', 'results', 'compare', 'about', 'account', 'adminPanel'];
 let csrf = '';
 let person = null;
+let authMode = 'login';
 let cpCache = null;
 let refCache = null;
 let su2Cache = null;
 const status = message => { el('status').textContent = message; };
-const authStatus = message => { el('authStatus').textContent = message; };
+const authStatus = (message, kind = 'info') => {
+  const box = el('authStatus');
+  if (!message) { box.textContent = ''; box.hidden = true; return; }
+  box.textContent = message;
+  box.className = `status auth-status ${kind}`;
+  box.hidden = false;
+};
 const inputs = () => Object.fromEntries(names.map(k => [k, Number(el(k).value)]));
 const fmt = (v, d, suffix = '') => v == null ? 'requires SU2' : `${v.toFixed(d)}${suffix}`;
 
@@ -345,14 +352,47 @@ async function analyze() {
   } catch (error) { status(error.message); }
 }
 
+function setAuthMode(mode) {
+  authMode = mode === 'register' ? 'register' : 'login';
+  const isReg = authMode === 'register';
+  el('tabLogin').classList.toggle('active', !isReg);
+  el('tabLogin').setAttribute('aria-selected', String(!isReg));
+  el('tabRegister').classList.toggle('active', isReg);
+  el('tabRegister').setAttribute('aria-selected', String(isReg));
+  el('accountTitle').textContent = isReg ? 'Create a new account' : 'Sign in to your account';
+  el('authSubmitBtn').textContent = isReg ? 'Create account' : 'Log in';
+  el('usernameHint').hidden = !isReg;
+  el('passwordHint').hidden = !isReg;
+  el('confirmPwGroup').hidden = !isReg;
+  el('password').autocomplete = isReg ? 'new-password' : 'current-password';
+  el('authNote').replaceChildren(
+    document.createTextNode(isReg ? 'Already have an account? ' : 'Rate limited for security. Don’t have an account? '),
+    Object.assign(document.createElement('button'), {
+      type: 'button', className: 'link-inline', id: 'switchAuthModeBtn',
+      textContent: isReg ? 'Sign in' : 'Create one',
+    }),
+    document.createTextNode('.'),
+  );
+  el('switchAuthModeBtn').addEventListener('click', () => setAuthMode(isReg ? 'login' : 'register'));
+  el('confirmPassword').value = '';
+  authStatus('');
+}
+
 async function updateSession(info) {
   person = info.user; csrf = info.csrf;
-  el('authForm').hidden = Boolean(person);
-  el('logoutBtn').hidden = !person;
-  el('loggedInAs').textContent = person ? `Signed in as ${person.username} (${person.role}).` : 'Not signed in.';
-  el('accountTitle').textContent = person ? 'Your account' : 'Sign in or create an account';
+  const signedIn = Boolean(person);
   const admin = Boolean(person && person.role === 'admin');
+  el('authSignedOut').hidden = signedIn;
+  el('authSignedIn').hidden = !signedIn;
+  if (signedIn) {
+    el('profileAvatar').textContent = person.username.charAt(0).toUpperCase();
+    el('profileName').textContent = person.username;
+    el('loggedInAs').textContent = 'Signed in. Your saved cases are private to this account.';
+    el('profileRole').textContent = person.role;
+    el('profileRole').className = `badge ${admin ? 'su2' : 'theory'}`;
+  }
   el('adminNav').hidden = !admin;
+  el('adminShortcutBtn').hidden = !admin;
   await loadCases();
   if (admin) await loadAdmin();
 }
@@ -384,10 +424,10 @@ async function loadAdmin() {
       const row = document.createElement('div'); row.append(document.createTextNode(`#${c.id} | ${c.username} | AoA ${c.alpha}° | Mach ${c.mach}`));
       const remove = document.createElement('button'); remove.className = 'delete'; remove.type = 'button'; remove.textContent = 'Delete case';
       remove.addEventListener('click', async () => { if (!confirm(`Delete case #${c.id}?`)) return;
-        try { await api(`/api/admin/cases/${c.id}`, { method: 'DELETE', headers: { 'X-CSRF-Token': csrf } }); await loadAdmin(); await loadCases(); } catch (e) { authStatus(e.message); } });
+        try { await api(`/api/admin/cases/${c.id}`, { method: 'DELETE', headers: { 'X-CSRF-Token': csrf } }); await loadAdmin(); await loadCases(); } catch (e) { authStatus(e.message, 'error'); } });
       row.append(remove); caseBox.appendChild(row);
     }
-  } catch (e) { authStatus(e.message); }
+  } catch (e) { authStatus(e.message, 'error'); }
 }
 
 el('navToggle').addEventListener('click', () => {
@@ -404,13 +444,72 @@ el('compareBtn').addEventListener('click', async () => {
   try { const r = await post('/api/cases', inputs()); await loadCases(); if (person.role === 'admin') await loadAdmin(); status(`Saved case #${r.id}.`); } catch (e) { status(e.message); }
 });
 el('downloadBtn').addEventListener('click', () => { if (!person) { status('Log in to download your saved cases.'); return; } window.location.href = '/api/export'; });
-const credentials = () => ({ username: el('username').value, password: el('password').value });
-el('authForm').addEventListener('submit', async e => { e.preventDefault(); try { const res = await post('/api/login', credentials()); await updateSession(res); authStatus('Successfully signed in.'); el('password').value = ''; } catch (error) { authStatus(error.message); } });
-el('registerBtn').addEventListener('click', async () => { try { const res = await post('/api/register', credentials()); await updateSession(res); authStatus('Account created. You can now save results.'); el('password').value = ''; } catch (error) { authStatus(error.message); } });
-el('logoutBtn').addEventListener('click', async () => { try { await post('/api/logout', {}); await updateSession(await api('/api/session')); authStatus('Signed out.'); showView('#home'); } catch (e) { authStatus(e.message); } });
+document.querySelectorAll('[data-auth-mode]').forEach(btn => {
+  btn.addEventListener('click', () => setAuthMode(btn.dataset.authMode));
+});
+el('switchAuthModeBtn').addEventListener('click', () => setAuthMode(authMode === 'login' ? 'register' : 'login'));
+el('togglePw').addEventListener('click', () => {
+  const pw = el('password');
+  const showPw = pw.type === 'password';
+  pw.type = showPw ? 'text' : 'password';
+  el('confirmPassword').type = showPw ? 'text' : 'password';
+  el('togglePw').textContent = showPw ? 'Hide' : 'Show';
+  el('togglePw').setAttribute('aria-pressed', String(showPw));
+  el('togglePw').setAttribute('aria-label', showPw ? 'Hide password' : 'Show password');
+});
+el('authForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const username = el('username').value.trim().toLowerCase();
+  const password = el('password').value;
+  const isReg = authMode === 'register';
+  if (!/^[a-z0-9_]{3,30}$/.test(username)) {
+    authStatus('Username must be 3–30 lowercase letters, numbers, or underscores.', 'error');
+    el('username').focus();
+    return;
+  }
+  if (password.length < 12 || password.length > 128) {
+    authStatus('Password must be 12–128 characters.', 'error');
+    el('password').focus();
+    return;
+  }
+  if (isReg && password !== el('confirmPassword').value) {
+    authStatus('Passwords do not match.', 'error');
+    el('confirmPassword').focus();
+    return;
+  }
+  const btn = el('authSubmitBtn');
+  btn.disabled = true;
+  btn.textContent = isReg ? 'Creating account...' : 'Signing in...';
+  authStatus('');
+  try {
+    if (!csrf) {
+      const s = await api('/api/session');
+      csrf = s.csrf;
+    }
+    const res = await post(isReg ? '/api/register' : '/api/login', { username, password });
+    await updateSession(res);
+    el('password').value = '';
+    el('confirmPassword').value = '';
+    authStatus(isReg ? 'Account created. You can now save results.' : 'Successfully signed in.', 'success');
+  } catch (error) {
+    authStatus(error.message, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = authMode === 'register' ? 'Create account' : 'Log in';
+  }
+});
+el('logoutBtn').addEventListener('click', async () => {
+  try {
+    await post('/api/logout', {});
+    await updateSession(await api('/api/session'));
+    setAuthMode('login');
+    authStatus('Signed out.', 'info');
+    showView('#home');
+  } catch (e) { authStatus(e.message, 'error'); }
+});
 
 (async () => {
-  try { await updateSession(await api('/api/session')); } catch (e) { authStatus(e.message); }
+  try { await updateSession(await api('/api/session')); } catch (e) { authStatus(e.message, 'error'); }
   showView(window.location.hash || '#home');
   try { drawGeometry(await api('/api/geometry')); } catch (e) { el('geoStatus').textContent = `(${e.message})`; }
   try { drawFreestream(await api('/api/reference')); } catch (e) { el('freestreamBody').innerHTML = `<tr><td colspan="9">${e.message}</td></tr>`; }

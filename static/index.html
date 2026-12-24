@@ -288,26 +288,57 @@
 </section>
 
 <section id="account" class="view" hidden>
-  <div class="section-head">
+  <div class="section-head center">
     <h2>Account</h2>
-    <p>Everyone can explore theory, results, and comparisons without logging in. Sign in to save, manage, and export your own calculator cases.</p>
+    <p>Everyone can explore theory, results, and comparisons without signing in. Sign in to save, manage, and export your own calculator cases.</p>
   </div>
   <div class="account-layout">
-    <div class="card">
-      <h3 id="accountTitle">Sign in or create an account</h3>
-      <p id="loggedInAs">Not signed in.</p>
-      <form id="authForm">
-        <label for="username">Username</label>
-        <input id="username" autocomplete="username" minlength="3" maxlength="30" required>
-        <label for="password">Password</label>
-        <input id="password" type="password" autocomplete="current-password" minlength="12" required>
-        <div class="btn-row">
-          <button class="btn" type="submit" id="loginBtn">Log in</button>
-          <button class="btn dark" type="button" id="registerBtn">Create account</button>
+    <div class="card auth-card">
+      <div id="authSignedOut">
+        <div class="auth-tabs" role="tablist" aria-label="Account mode">
+          <button type="button" class="auth-tab active" role="tab" id="tabLogin" aria-selected="true" data-auth-mode="login">Sign in</button>
+          <button type="button" class="auth-tab" role="tab" id="tabRegister" aria-selected="false" data-auth-mode="register">Create account</button>
         </div>
-      </form>
-      <button class="btn dark" type="button" id="logoutBtn" hidden>Log out</button>
-      <p class="status" id="authStatus" role="status" aria-live="polite"></p>
+        <h3 id="accountTitle">Sign in to your account</h3>
+        <form id="authForm" novalidate>
+          <label for="username">Username</label>
+          <input id="username" name="username" autocomplete="username" minlength="3" maxlength="30" placeholder="e.g. aero_student" autocapitalize="none" spellcheck="false" required>
+          <p class="field-hint" id="usernameHint" hidden>3–30 lowercase letters, numbers, or underscores.</p>
+
+          <label for="password">Password</label>
+          <div class="pw-wrap">
+            <input id="password" name="password" type="password" autocomplete="current-password" minlength="12" maxlength="128" placeholder="At least 12 characters" required>
+            <button type="button" class="pw-toggle" id="togglePw" aria-label="Show password" aria-pressed="false">Show</button>
+          </div>
+          <p class="field-hint" id="passwordHint" hidden>12–128 characters required.</p>
+
+          <div id="confirmPwGroup" hidden>
+            <label for="confirmPassword">Confirm password</label>
+            <input id="confirmPassword" name="confirmPassword" type="password" autocomplete="new-password" minlength="12" maxlength="128" placeholder="Re-enter your password">
+          </div>
+
+          <button class="btn full" type="submit" id="authSubmitBtn">Log in</button>
+          <p class="muted auth-note" id="authNote">Rate limited for security. Don’t have an account? <button type="button" class="link-inline" id="switchAuthModeBtn">Create one</button>.</p>
+        </form>
+      </div>
+
+      <div id="authSignedIn" hidden>
+        <div class="profile-head">
+          <div class="profile-avatar" id="profileAvatar" aria-hidden="true">U</div>
+          <div>
+            <h3 id="profileName">Your account</h3>
+            <p class="muted" id="loggedInAs">Signed in.</p>
+          </div>
+          <span class="badge theory" id="profileRole">user</span>
+        </div>
+        <div class="btn-stack">
+          <a class="btn full" href="#calculator">Open Calculator &amp; Saved Cases</a>
+          <a class="btn dark full" href="#adminPanel" id="adminShortcutBtn" hidden>Open Admin Dashboard</a>
+          <button class="btn outline-dark full" type="button" id="logoutBtn">Log out</button>
+        </div>
+      </div>
+
+      <p class="status auth-status" id="authStatus" role="status" aria-live="polite" hidden></p>
     </div>
   </div>
 </section>
