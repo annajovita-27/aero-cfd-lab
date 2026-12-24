@@ -1,9 +1,11 @@
 'use strict';
 const el = id => document.getElementById(id);
 const charts = {};
-const names = ['alpha', 'velocity', 'density', 'chord', 'reynolds', 'mach'];
+const names = ['alpha', 'chord', 'reynolds', 'mach'];
 let csrf = '';
 let person = null;
+let cpCache = null;
+let refCache = null;
 const status = message => {el('status').textContent = message;};
 const authStatus = message => {el('authStatus').textContent = message;};
 const inputs = () => Object.fromEntries(names.map(k => [k, Number(el(k).value)]));
@@ -18,30 +20,86 @@ async function api(path, options = {}) {
 function post(path, obj) {
   return api(path,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(obj)});
 }
-function chart(id, type, labels, datasets, xlabel, ylabel, reverse = false) {
+function chart(id, type, labels, datasets, xlabel, ylabel, reverse = false, extraScales = {}) {
   if (typeof Chart === 'undefined') throw Error('Chart.js unavailable. Check network connection.');
   if (charts[id]) charts[id].destroy();
   charts[id] = new Chart(el(id),{type,data:{labels,datasets},options:{responsive:true,maintainAspectRatio:false,
-    scales:{x:{title:{display:true,text:xlabel}},y:{reverse,title:{display:true,text:ylabel}}}}});
+    scales:{x:{title:{display:true,text:xlabel},...extraScales.x},y:{reverse,title:{display:true,text:ylabel},...extraScales.y}}}});
 }
 const line = (label,data,color) => ({label,data,borderColor:color,backgroundColor:color,pointRadius:0,tension:.2});
-function draw(c) {
-  chart('cpChart','line',c.x_over_c.map(x => x.toFixed(2)),[line('Upper (schematic)',c.cp_upper,'#1686cf'),line('Lower (schematic)',c.cp_lower,'#ec8b26')],'x/c','Illustrative Cp',true);
-  chart('clChart','line',c.angles,[line('Estimated CL',c.cls,'#1686cf')],'Angle of attack (°)','CL');
-  chart('cdChart','line',c.angles,[line('Estimated CD',c.cds,'#ec8b26')],'Angle of attack (°)','CD');
-  chart('machChart','bar',c.machs.map(m => `Mach ${m.toFixed(1)}`),[
-    {label:'Incompressible CL',data:c.mach_cl0,backgroundColor:'#55c2ff'},
-    {label:'PG-corrected CL',data:c.mach_cl,backgroundColor:'#164c78'}],'Mach number (scenario)','CL');
+function drawGeometry(geo) {
+  const ds = [
+    {label:'Upper surface (Theory)',data:geo.upper,borderColor:'#164c78',backgroundColor:'#164c78',showLine:true,pointRadius:0,tension:0},
+    {label:'Lower surface (Theory)',data:geo.lower,borderColor:'#1686cf',backgroundColor:'#1686cf',showLine:true,pointRadius:0,tension:0},
+  ];
+  if (geo.dat_available && geo.dat_points) {
+    ds.push({label:'data/naca0012.dat',data:geo.dat_points,borderColor:'#ec8b26',backgroundColor:'#ec8b26',showLine:false,pointRadius:2});
+  }
+  el('geoStatus').textContent = `(Theory equation; max t/c = ${geo.max_thickness_pct}% | .dat: ${geo.dat_status})`;
+  chart('geometryChart','scatter',undefined,ds,'x/c','y/c',false,{x:{type:'linear',min:0,max:1},y:{type:'linear',min:-0.2,max:0.2}});
 }
+function drawFreestream(ref) {
+  refCache = ref;
+  const tbody = el('freestreamBody');
+  tbody.replaceChildren();
+  for (const r of ref.freestream) {
+    const tr = tbody.insertRow();
+    const clText = r.cl_pg == null ? 'requires SU2' : `${r.cl_pg.toFixed(4)}${r.warning ? ` (${r.warning})` : ''}`;
+    [r.mach.toFixed(2), r.velocity.toFixed(2), r.density.toFixed(4), r.q.toFixed(0),
+     r.cp_crit.toFixed(4), r.pg == null ? 'requires SU2' : r.pg.toFixed(4),
+     clText, r.xfoil_status, r.su2_status].forEach(v => { tr.insertCell().textContent = v; });
+  }
+  const projPts = ref.freestream.map(r => ({x: r.mach, y: r.cp_crit}));
+  chart('cpCritChart','scatter',undefined,[
+    {label:'Cp* isentropic (Theory)',data:ref.cp_crit_curve,borderColor:'#164c78',backgroundColor:'#164c78',showLine:true,pointRadius:0},
+    {label:'Project Machs (Theory)',data:projPts,borderColor:'#ec8b26',backgroundColor:'#ec8b26',showLine:false,pointRadius:5},
+  ],'Mach number','Critical Cp* (Theory)',true,{x:{type:'linear',min:0.3,max:0.9}});
+}
+function drawCp(cp, cpCrit) {
+  const palette = ['#164c78','#1686cf','#ec8b26','#2e8b57','#9b59b6','#c0392b'];
+  const datasets = [];
+  if (cp && cp.available) {
+    el('cpSource').textContent = `(${cp.source} — ${cp.row_count} pts)`;
+    el('cpMessage').textContent = `Loaded columns: ${cp.columns.join(', ')} (split at LE into upper/lower; y-axis inverted).`;
+    cp.columns.forEach((col, i) => {
+      const color = palette[i % palette.length];
+      if (cp.upper[col] && cp.upper[col].length) {
+        datasets.push({label:`${col} (upper)`,data:cp.upper[col],borderColor:color,backgroundColor:color,showLine:true,pointRadius:0});
+      }
+      if (cp.lower[col] && cp.lower[col].length) {
+        datasets.push({label:`${col} (lower)`,data:cp.lower[col],borderColor:color,backgroundColor:color,borderDash:[5,4],showLine:true,pointRadius:0});
+      }
+    });
+  } else {
+    el('cpSource').textContent = '(Not yet simulated)';
+    el('cpMessage').textContent = cp ? cp.message : 'Not yet simulated.';
+  }
+  if (typeof cpCrit === 'number' && Number.isFinite(cpCrit)) {
+    datasets.push({label:`Cp* Theory (${cpCrit.toFixed(3)})`,data:[{x:0,y:cpCrit},{x:1,y:cpCrit}],borderColor:'#b03a2e',backgroundColor:'#b03a2e',borderDash:[6,4],showLine:true,pointRadius:0});
+  }
+  chart('cpChart','scatter',undefined,datasets,'x/c','Cp (inverted)',true,{x:{type:'linear',min:0,max:1}});
+}
+function draw(c) {
+  drawCp(cpCache, c.cp_crit);
+  chart('clChart','line',c.angles,[line('CL (Theory / PG)',c.cls,'#1686cf')],'Angle of attack (°)','CL (Theory)');
+  chart('cdChart','line',c.angles,[line('CD (illustrative)',c.cds,'#ec8b26')],'Angle of attack (°)','CD (illustrative)');
+  chart('machChart','bar',c.machs.map(m => m >= 0.8 ? `M ${m.toFixed(2)} (SU2)` : `Mach ${m.toFixed(2)}`),[
+    {label:'Incompressible CL (Theory)',data:c.mach_cl0,backgroundColor:'#55c2ff'},
+    {label:'PG-corrected CL (Theory)',data:c.mach_cl,backgroundColor:'#164c78'}],'Mach number (ISA)','CL (Theory)');
+}
+const fmt = (v, d, suffix='') => v == null ? 'requires SU2' : `${v.toFixed(d)}${suffix}`;
 function show(r) {
-  const data={clResult:r.cl.toFixed(4),clIncompressible:r.cl0.toFixed(4),clCorrected:r.cl.toFixed(4),
-    pgFactor:r.pg.toFixed(4),cdResult:r.cd.toFixed(5),ldResult:r.ld.toFixed(2),qResult:`${r.q.toFixed(2)} Pa`,
-    liftResult:`${r.lift.toFixed(2)} N/m`,dragResult:`${r.drag.toFixed(2)} N/m`};
+  el('velocity').value = r.velocity.toFixed(2);
+  el('density').value = r.density.toFixed(4);
+  const data={clResult:fmt(r.cl,4),clIncompressible:fmt(r.cl0,4),clCorrected:fmt(r.cl,4),
+    pgFactor:fmt(r.pg,4),cdResult:fmt(r.cd,5),ldResult:fmt(r.ld,2),qResult:`${r.q.toFixed(0)} Pa`,
+    liftResult:fmt(r.lift,2,' N/m'),dragResult:fmt(r.drag,2,' N/m')};
   Object.entries(data).forEach(([id,v]) => el(id).textContent=v);
 }
 async function analyze() {
   try {status('Calculating...');const data=await post('/api/analyze',inputs());show(data.results);draw(data.curves);
-    status('Analysis complete. Educational estimates only, not validated CFD.');}
+    const warns=data.results.warnings||[];
+    status(warns.length?warns.join(' '):'Theory (PG) complete. Drag is illustrative only.');}
   catch(error){status(error.message);}
 }
 async function updateSession(info) {
@@ -64,7 +122,7 @@ async function loadCases() {
     if(!records.length){const tr=tbody.insertRow();const td=tr.insertCell();td.colSpan=9;td.textContent='No saved cases.';return;}
     for(const r of records){
       const tr=tbody.insertRow();
-      [r.id,r.alpha.toFixed(1),r.velocity.toFixed(1),r.reynolds.toFixed(0),r.mach.toFixed(1),r.cl.toFixed(4),r.cd.toFixed(5),r.ld.toFixed(2)].forEach(v=>tr.insertCell().textContent=v);
+      [r.id,r.alpha.toFixed(1),r.velocity.toFixed(2),r.reynolds.toFixed(0),r.mach.toFixed(2),fmt(r.cl,4),fmt(r.cd,5),fmt(r.ld,2)].forEach(v=>tr.insertCell().textContent=v);
       const button=document.createElement('button');button.type='button';button.className='delete';button.textContent='Delete';
       button.addEventListener('click',async()=>{try{await api(`/api/cases/${r.id}`,{method:'DELETE',headers:{'X-CSRF-Token':csrf}});await loadCases();status(`Deleted case ${r.id}.`);}catch(e){status(e.message);}});
       tr.insertCell().appendChild(button);
@@ -97,4 +155,10 @@ const credentials=()=>({username:el('username').value,password:el('password').va
 el('authForm').addEventListener('submit',async e=>{e.preventDefault();try{const res=await post('/api/login',credentials());await updateSession(res);authStatus('Successfully signed in.');el('password').value='';}catch(error){authStatus(error.message);}});
 el('registerBtn').addEventListener('click',async()=>{try{const res=await post('/api/register',credentials());await updateSession(res);authStatus('Account created. You can now save results.');el('password').value='';}catch(error){authStatus(error.message);}});
 el('logoutBtn').addEventListener('click',async()=>{try{await post('/api/logout',{});await updateSession(await api('/api/session'));authStatus('Signed out.');}catch(e){authStatus(e.message);}});
-(async()=>{try{await updateSession(await api('/api/session'));}catch(e){authStatus(e.message);}await analyze();})();
+(async()=>{
+  try{await updateSession(await api('/api/session'));}catch(e){authStatus(e.message);}
+  try{drawGeometry(await api('/api/geometry'));}catch(e){el('geoStatus').textContent=`(${e.message})`;}
+  try{drawFreestream(await api('/api/reference'));}catch(e){el('freestreamBody').innerHTML=`<tr><td colspan="9">${e.message}</td></tr>`;}
+  try{cpCache=await api('/api/cp');}catch(e){cpCache={available:false,message:e.message};}
+  await analyze();
+})();

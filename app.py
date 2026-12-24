@@ -19,6 +19,77 @@ app.config.update(SECRET_KEY=os.environ.get('SECRET_KEY') or secrets.token_hex(3
                   SESSION_COOKIE_SECURE=os.environ.get('COOKIE_SECURE') == '1',
                   MAX_CONTENT_LENGTH=16 * 1024)
 FIELDS = ['alpha','velocity','density','chord','reynolds','mach','cl0','pg','cl','cd','ld','q','lift','drag']
+ISA_T = 288.15
+ISA_P = 101325.0
+ISA_GAMMA = 1.4
+ISA_R = 287.0
+ISA_RHO = ISA_P / (ISA_R * ISA_T)
+ISA_A = math.sqrt(ISA_GAMMA * ISA_R * ISA_T)
+PG_MACHS = (0.3, 0.5, 0.7)
+ALL_MACHS = (0.3, 0.5, 0.7, 0.8, 0.85)
+M_CR = 0.64
+DATA_DIR = os.path.join(ROOT, 'data')
+DAT_PATH = os.path.join(DATA_DIR, 'naca0012.dat')
+CP_CSV_PATH = os.path.join(DATA_DIR, 'NACA0012_PG_Results.csv')
+
+
+def naca0012_yt(x):
+    return 5.0 * 0.12 * (0.2969 * math.sqrt(x) - 0.1260 * x - 0.3516 * x**2 + 0.2843 * x**3 - 0.1015 * x**4)
+
+
+def cp_critical(mach):
+    return (2.0 / (ISA_GAMMA * mach**2)) * (
+        ((2.0 + (ISA_GAMMA - 1.0) * mach**2) / (ISA_GAMMA + 1.0)) ** (ISA_GAMMA / (ISA_GAMMA - 1.0)) - 1.0
+    )
+
+
+def load_cp_csv():
+    if not os.path.isfile(CP_CSV_PATH):
+        return {'available': False, 'status': 'Not yet simulated',
+                'message': 'data/NACA0012_PG_Results.csv not found — Not yet simulated.',
+                'x_col': None, 'columns': [], 'upper': {}, 'lower': {}}
+    with open(CP_CSV_PATH, 'r', encoding='utf-8-sig', newline='') as f:
+        reader = csv.DictReader(f)
+        headers = [h.strip() for h in (reader.fieldnames or []) if h and h.strip()]
+        if not headers:
+            return {'available': False, 'status': 'Not yet simulated',
+                    'message': 'CSV header is empty.', 'x_col': None, 'columns': [], 'upper': {}, 'lower': {}}
+        x_col = next((h for h in headers if h.lower() in ('x', 'x/c', 'xc', 'x_over_c', 'x_c')), None)
+        if x_col is None:
+            x_col = next((h for h in headers if 'x' in h.lower()), headers[0])
+        val_cols = [h for h in headers if h != x_col]
+        parsed = []
+        for raw in reader:
+            row = {k.strip(): (v.strip() if isinstance(v, str) else v) for k, v in raw.items() if k}
+            try:
+                xv = float(row[x_col])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if not math.isfinite(xv):
+                continue
+            entry = {'x': xv}
+            for col in val_cols:
+                try:
+                    yv = float(row[col])
+                    entry[col] = yv if math.isfinite(yv) else None
+                except (KeyError, TypeError, ValueError):
+                    entry[col] = None
+            parsed.append(entry)
+    if not parsed:
+        return {'available': False, 'status': 'Not yet simulated',
+                'message': 'No numeric rows found in data/NACA0012_PG_Results.csv.',
+                'x_col': x_col, 'columns': val_cols, 'upper': {}, 'lower': {}}
+    # Order is TE -> upper -> LE -> lower -> TE; LE is at minimum x.
+    le_idx = min(range(len(parsed)), key=lambda i: parsed[i]['x'])
+    upper_rows = sorted(parsed[:le_idx + 1], key=lambda r: r['x'])
+    lower_rows = sorted(parsed[le_idx:], key=lambda r: r['x'])
+    upper = {c: [{'x': r['x'], 'y': r[c]} for r in upper_rows if r.get(c) is not None] for c in val_cols}
+    lower = {c: [{'x': r['x'], 'y': r[c]} for r in lower_rows if r.get(c) is not None] for c in val_cols}
+    active_cols = [c for c in val_cols if upper[c] or lower[c]]
+    return {'available': True, 'status': 'XFOIL / Theory (PG)',
+            'source': 'data/NACA0012_PG_Results.csv',
+            'x_col': x_col, 'columns': active_cols, 'upper': upper, 'lower': lower,
+            'row_count': len(parsed)}
 
 
 def connection():
@@ -63,46 +134,68 @@ def body():
 
 def parse_inputs(data):
     p = {}
-    for name in ('alpha','velocity','density','chord','reynolds','mach'):
+    for name in ('alpha','chord','reynolds','mach'):
         if name not in data or isinstance(data[name],bool):
             raise ValueError(f'Missing or invalid {name}.')
         try: p[name] = float(data[name])
         except (ValueError,TypeError,OverflowError): raise ValueError(f'{name} must be numeric.')
         if not math.isfinite(p[name]): raise ValueError(f'{name} must be finite.')
     if not -10 <= p['alpha'] <= 10: raise ValueError('Angle must be -10 to 10 degrees.')
-    for name, hi in [('velocity',1000),('density',10),('chord',100)]:
+    for name, hi in [('chord',100)]:
         if not 0 < p[name] <= hi: raise ValueError(f'{name} must be > 0 and <= {hi}.')
     if not 1000 <= p['reynolds'] <= 1e9: raise ValueError('Reynolds must be 1000 to 1 billion.')
-    if p['mach'] not in (.3,.5,.7): raise ValueError('Mach must be 0.3, 0.5 or 0.7.')
+    if not any(math.isclose(p['mach'], m, abs_tol=1e-9) for m in ALL_MACHS):
+        raise ValueError('Mach must be 0.30, 0.50, 0.70, 0.80 or 0.85.')
+    p['mach'] = next(m for m in ALL_MACHS if math.isclose(p['mach'], m, abs_tol=1e-9))
+    p['velocity'] = p['mach'] * ISA_A
+    p['density'] = ISA_RHO
     return p
 
 
 def calculate(p,mach=None):
     mach = p['mach'] if mach is None else mach
-    re_factor=max(.80,min(1.,.92+.025*math.log10(p['reynolds']/1e6)))
-    cl0=2*math.pi*math.radians(p['alpha'])*re_factor
-    pg=1/math.sqrt(1-mach**2)
-    cl=cl0*pg
-    cd=.008+.004*math.sqrt(1e6/p['reynolds'])+.012*cl**2
-    q=.5*p['density']*p['velocity']**2
-    return {**p,'mach':mach,'cl0':cl0,'pg':pg,'cl':cl,'cd':cd,'ld':cl/cd,
-            'q':q,'lift':q*p['chord']*cl,'drag':q*p['chord']*cd}
+    velocity = mach * ISA_A
+    density = ISA_RHO
+    q = 0.5 * density * velocity**2
+    warnings = []
+    if mach in PG_MACHS:
+        cl0 = 2 * math.pi * math.radians(p['alpha'])
+        pg = 1 / math.sqrt(1 - mach**2)
+        cl = cl0 * pg
+        # Illustrative drag curve only (not a validated project result).
+        cd = .008 + .004 * math.sqrt(1e6 / p['reynolds']) + .012 * cl**2
+        ld = (cl / cd) if cd else None
+        lift = q * p['chord'] * cl
+        drag = q * p['chord'] * cd
+        status = 'Theory (PG)'
+        if mach > M_CR:
+            warnings.append(f'Mach {mach:.2f} is above critical Mach (Mcr ≈ {M_CR:.2f}); Prandtl-Glauert is outside its valid subcritical regime.')
+    else:
+        cl0 = None
+        pg = None
+        cl = None
+        cd = None
+        ld = None
+        lift = None
+        drag = None
+        status = 'requires SU2'
+        warnings.append(f'Mach {mach:.2f} is transonic: no linear theory CL/CD applies; requires SU2.')
+    return {**p, 'mach': mach, 'velocity': velocity, 'density': density, 'a': ISA_A,
+            'cl0': cl0, 'pg': pg, 'cl': cl, 'cd': cd, 'ld': ld,
+            'q': q, 'lift': lift, 'drag': drag, 'status': status,
+            'drag_label': 'illustrative', 'warnings': warnings}
 
 
 def curves(p):
     angles=[-10+i*.5 for i in range(41)]
     outputs=[calculate({**p,'alpha':a}) for a in angles]
-    xs=[i/40 for i in range(41)]
-    inc=max(-1.5,min(1.5,calculate(p)['cl']))
-    base=lambda x: .25-.6*math.sin(math.pi*x)
-    response=lambda x:1.25*math.sqrt(max(0,1-x))
-    machs=[0,.3,.5,.7]
+    machs=[0.3,0.5,0.7,0.8,0.85]
+    cl0_base=2*math.pi*math.radians(p['alpha'])
     return {'angles':angles,'cls':[r['cl'] for r in outputs],
-            'cds':[r['cd'] for r in outputs],'x_over_c':xs,
-            'cp_upper':[base(x)-inc*response(x) for x in xs],
-            'cp_lower':[base(x)+inc*response(x) for x in xs],
-            'machs':machs,'mach_cl0':[calculate(p)['cl0']]*len(machs),
-            'mach_cl':[calculate(p,m)['cl'] for m in machs]}
+            'cds':[r['cd'] for r in outputs],
+            'machs':machs,'mach_cl0':[cl0_base if m in PG_MACHS else None for m in machs],
+            'mach_cl':[cl0_base/math.sqrt(1-m**2) if m in PG_MACHS else None for m in machs],
+            'cp_crit':cp_critical(p['mach'])}
 
 
 def current_user():
@@ -192,6 +285,71 @@ def analyze():
         p=parse_inputs(body())
         return jsonify(results=calculate(p),curves=curves(p))
     except ValueError as exc: return jsonify(error=str(exc)),400
+
+@app.get('/api/geometry')
+def geometry():
+    n = 120
+    xs = [0.5 * (1.0 - math.cos(math.pi * i / n)) for i in range(n + 1)]
+    upper = [{'x': x, 'y': naca0012_yt(x)} for x in xs]
+    lower = [{'x': x, 'y': -naca0012_yt(x)} for x in xs]
+    dat_points = None
+    dat_available = False
+    if os.path.isfile(DAT_PATH):
+        pts = []
+        with open(DAT_PATH, 'r', encoding='utf-8-sig') as f:
+            for line in f:
+                parts = line.strip().split()
+                if len(parts) >= 2:
+                    try:
+                        pts.append({'x': float(parts[0]), 'y': float(parts[1])})
+                    except ValueError:
+                        continue
+        if pts:
+            dat_points = pts
+            dat_available = True
+    return jsonify(
+        source='Theory (NACA 0012 equation)',
+        formula='yt = 5*0.12*(0.2969*sqrt(x) - 0.1260*x - 0.3516*x^2 + 0.2843*x^3 - 0.1015*x^4)',
+        max_thickness_pct=round(max(2.0 * pt['y'] for pt in upper) * 100.0, 2),
+        upper=upper, lower=lower,
+        dat_available=dat_available,
+        dat_source='data/naca0012.dat' if dat_available else None,
+        dat_status='Loaded' if dat_available else 'Not yet provided',
+        dat_points=dat_points,
+    )
+
+@app.get('/api/cp')
+def cp_data():
+    return jsonify(load_cp_csv())
+
+@app.get('/api/reference')
+def reference_data():
+    alpha = 2.0
+    cp_avail = os.path.isfile(CP_CSV_PATH)
+    rows = []
+    for m in ALL_MACHS:
+        v = m * ISA_A
+        q = 0.5 * ISA_RHO * v**2
+        cl0 = 2.0 * math.pi * math.radians(alpha)
+        in_pg = m in PG_MACHS
+        pg = (1.0 / math.sqrt(1.0 - m**2)) if in_pg else None
+        cl_pg = (cl0 * pg) if in_pg else None
+        rows.append({
+            'mach': m, 'velocity': v, 'density': ISA_RHO, 'q': q,
+            'cp_crit': cp_critical(m),
+            'cl0': cl0 if in_pg else None,
+            'pg': pg, 'cl_pg': cl_pg,
+            'theory_status': 'Theory (PG)' if in_pg else 'requires SU2',
+            'warning': f'> Mcr ({M_CR:.2f})' if (in_pg and m > M_CR) else ('Transonic' if not in_pg else ''),
+            'xfoil_status': 'CSV loaded' if cp_avail else 'Not yet simulated',
+            'su2_status': 'Not yet simulated',
+        })
+    cp_crit_curve = [{'x': round(0.30 + i * 0.02, 2), 'y': cp_critical(0.30 + i * 0.02)} for i in range(31)]
+    return jsonify(
+        isa={'T': ISA_T, 'p': ISA_P, 'gamma': ISA_GAMMA, 'R': ISA_R, 'rho': ISA_RHO, 'a': ISA_A,
+             'alpha': alpha, 'chord': 1.0, 'mcr': M_CR},
+        freestream=rows, cp_crit_curve=cp_crit_curve,
+    )
 
 @app.get('/api/cases')
 @login_required
