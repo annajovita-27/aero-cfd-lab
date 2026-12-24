@@ -51,9 +51,10 @@ gunicorn -w 2 --timeout 60 -b 0.0.0.0:${PORT:-5000} app:app
 1. Create a free Beginner account at https://www.pythonanywhere.com/.
 2. Open a **Bash console** and clone your repo:
    ```bash
-   git clone -b mahitha https://github.com/annajovita-27/aero-cfd-lab.git
+   git clone https://github.com/annajovita-27/aero-cfd-lab.git
    cd aero-cfd-lab
-   python3.12 -m venv venv
+   python3 --version  # note this version and use the same one for the venv and web app
+   python3 -m venv venv
    source venv/bin/activate
    pip install -r requirements.txt
    mkdir -p /home/<your-username>/aero-data
@@ -71,7 +72,7 @@ gunicorn -w 2 --timeout 60 -b 0.0.0.0:${PORT:-5000} app:app
    ADMIN_PASSWORD=<12plus-char-password>
    ```
    Lock permissions: `chmod 600 /home/<your-username>/.env_aero`.
-4. Go to **Web → Add a new web app → Manual configuration → Python 3.12**.
+4. Go to **Web → Add a new web app → Manual configuration** and select the same Python version shown by `python3 --version` (matching your venv).
 5. Set **Source code** to `/home/<your-username>/aero-cfd-lab` and **Virtualenv** to `/home/<your-username>/aero-cfd-lab/venv`.
 6. Click the **WSGI configuration file** link and replace its contents with:
    ```python
