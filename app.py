@@ -237,6 +237,10 @@ def setup_database():
              id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL,
              password_hash TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'user',
              created_at TEXT NOT NULL)''')
+        cols = {row['name'] for row in conn.execute('PRAGMA table_info(users)').fetchall()}
+        if 'email' not in cols:
+            conn.execute('ALTER TABLE users ADD COLUMN email TEXT')
+        conn.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users (email) WHERE email IS NOT NULL')
         conn.execute('''CREATE TABLE IF NOT EXISTS cases (
              id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
              created_at TEXT NOT NULL,
@@ -247,12 +251,13 @@ def setup_database():
         conn.execute('CREATE INDEX IF NOT EXISTS idx_rate_limits ON rate_limits (bucket, client_key, ts)')
         admin_name = os.environ.get('ADMIN_USERNAME','').strip().lower()
         admin_password = os.environ.get('ADMIN_PASSWORD','')
+        admin_email = os.environ.get('ADMIN_EMAIL','').strip().lower() or None
         if admin_name and len(admin_password) >= 12:
             existing_admin = conn.execute("SELECT id FROM users WHERE role='admin' LIMIT 1").fetchone()
             exists = conn.execute('SELECT id FROM users WHERE username=?',(admin_name,)).fetchone()
             if not existing_admin and not exists:
-                conn.execute('INSERT INTO users (username,password_hash,role,created_at) VALUES (?,?,?,?)',
-                             (admin_name,generate_password_hash(admin_password),'admin',timestamp()))
+                conn.execute('INSERT INTO users (username,email,password_hash,role,created_at) VALUES (?,?,?,?,?)',
+                             (admin_name,admin_email,generate_password_hash(admin_password),'admin',timestamp()))
 
 
 def timestamp():
@@ -332,11 +337,14 @@ def curves(p):
             'cp_crit':cp_critical(p['mach'])}
 
 
+EMAIL_RE = re.compile(r'^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$')
+
+
 def current_user():
     uid=session.get('uid')
     if not uid: return None
     with connection() as conn:
-        row=conn.execute('SELECT id,username,role FROM users WHERE id=?',(uid,)).fetchone()
+        row=conn.execute('SELECT id,username,email,role FROM users WHERE id=?',(uid,)).fetchone()
     return dict(row) if row else None
 
 
@@ -410,19 +418,24 @@ def register():
     try:
         data=body()
         username=str(data.get('username','')).strip().lower()
+        email_raw=str(data.get('email','') or '').strip().lower()
+        email=email_raw or None
         password=data.get('password','')
         if not re.fullmatch('[a-z0-9_]{3,30}',username):
             raise ValueError('Username: 3-30 lowercase letters, numbers or underscores.')
+        if email is not None and (len(email) > 254 or not EMAIL_RE.fullmatch(email)):
+            raise ValueError('Please enter a valid email address.')
         if not isinstance(password,str) or not 12 <= len(password) <= 128:
             raise ValueError('Password must be 12-128 characters.')
         with connection() as conn:
-            cur=conn.execute('INSERT INTO users (username,password_hash,role,created_at) VALUES (?,?,?,?)',
-                             (username,generate_password_hash(password),'user',timestamp()))
+            cur=conn.execute('INSERT INTO users (username,email,password_hash,role,created_at) VALUES (?,?,?,?,?)',
+                             (username,email,generate_password_hash(password),'user',timestamp()))
             uid=cur.lastrowid
         session.clear();session['uid']=uid;session['csrf']=secrets.token_urlsafe(32)
-        return jsonify(user={'id':uid,'username':username,'role':'user'},csrf=session['csrf']),201
-    except sqlite3.IntegrityError:
-        return jsonify(error='Username is taken.'),409
+        return jsonify(user={'id':uid,'username':username,'email':email,'role':'user'},csrf=session['csrf']),201
+    except sqlite3.IntegrityError as exc:
+        msg = 'Email ID is already registered.' if 'email' in str(exc).lower() else 'Username is taken.'
+        return jsonify(error=msg),409
     except ValueError as exc: return jsonify(error=str(exc)),400
 
 @app.post('/api/login')
@@ -434,15 +447,22 @@ def login():
         return resp, 429
     try: data=body()
     except ValueError as exc: return jsonify(error=str(exc)),400
-    username=str(data.get('username','')).strip().lower()
     password=data.get('password','')
     if not isinstance(password,str): return jsonify(error='Invalid credentials.'),401
+    login_by=str(data.get('login_by','')).strip().lower()
+    email=str(data.get('email','') or '').strip().lower()
+    username=str(data.get('username','') or '').strip().lower()
     with connection() as conn:
-        row=conn.execute('SELECT * FROM users WHERE username=?',(username,)).fetchone()
+        if login_by == 'email' or (email and not username):
+            if not email or not EMAIL_RE.fullmatch(email):
+                return jsonify(error='Invalid credentials.'),401
+            row=conn.execute('SELECT * FROM users WHERE email=?',(email,)).fetchone()
+        else:
+            row=conn.execute('SELECT * FROM users WHERE username=?',(username,)).fetchone()
     if not row or not check_password_hash(row['password_hash'],password):
         return jsonify(error='Invalid credentials.'),401
     session.clear();session['uid']=row['id'];session['csrf']=secrets.token_urlsafe(32)
-    return jsonify(user={'id':row['id'],'username':row['username'],'role':row['role']},csrf=session['csrf'])
+    return jsonify(user={'id':row['id'],'username':row['username'],'email':row['email'],'role':row['role']},csrf=session['csrf'])
 
 @app.post('/api/logout')
 def logout():
@@ -601,7 +621,7 @@ def export():
 @admin_required
 def admin_overview():
     with connection() as conn:
-        users=[dict(r) for r in conn.execute('SELECT id,username,role,created_at FROM users ORDER BY id DESC LIMIT 100')]
+        users=[dict(r) for r in conn.execute('SELECT id,username,email,role,created_at FROM users ORDER BY id DESC LIMIT 100')]
         count=conn.execute('SELECT COUNT(*) FROM cases').fetchone()[0]
         cases=[dict(r) for r in conn.execute('''SELECT cases.id,cases.created_at,cases.alpha,cases.mach,
                    users.username FROM cases JOIN users ON users.id=cases.user_id ORDER BY cases.id DESC LIMIT 100''')]

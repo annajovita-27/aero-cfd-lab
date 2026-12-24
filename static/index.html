@@ -301,9 +301,24 @@
         </div>
         <h3 id="accountTitle">Sign in to your account</h3>
         <form id="authForm" novalidate>
-          <label for="username">Username</label>
-          <input id="username" name="username" autocomplete="username" minlength="3" maxlength="30" placeholder="e.g. aero_student" autocapitalize="none" spellcheck="false" required>
-          <p class="field-hint" id="usernameHint" hidden>3–30 lowercase letters, numbers, or underscores.</p>
+          <div id="loginMethodGroup">
+            <div class="auth-subtabs" role="tablist" aria-label="Sign in method">
+              <button type="button" class="auth-subtab active" role="tab" id="tabLoginUsername" aria-selected="true" data-login-by="username">Username</button>
+              <button type="button" class="auth-subtab" role="tab" id="tabLoginEmail" aria-selected="false" data-login-by="email">Email ID</button>
+            </div>
+          </div>
+
+          <div id="usernameGroup">
+            <label for="username">Username</label>
+            <input id="username" name="username" autocomplete="username" minlength="3" maxlength="30" placeholder="e.g. aero_student" autocapitalize="none" spellcheck="false">
+            <p class="field-hint" id="usernameHint" hidden>3–30 lowercase letters, numbers, or underscores.</p>
+          </div>
+
+          <div id="emailGroup" hidden>
+            <label for="email">Email ID</label>
+            <input id="email" name="email" type="email" autocomplete="email" maxlength="254" placeholder="e.g. name@example.com" autocapitalize="none" spellcheck="false">
+            <p class="field-hint" id="emailHint" hidden>Optional — lets you sign in with your Email ID too.</p>
+          </div>
 
           <label for="password">Password</label>
           <div class="pw-wrap">

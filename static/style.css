@@ -88,6 +88,9 @@ tr:nth-child(even) td{background:#f7fafd}
 .auth-tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;background:#eef4fb;padding:5px;border-radius:9px;margin-bottom:18px}
 .auth-tab{border:0;background:transparent;color:#334e68;font:inherit;font-size:14px;font-weight:600;padding:8px 10px;border-radius:7px;cursor:pointer}
 .auth-tab.active{background:#fff;color:#123d63;box-shadow:0 2px 6px #15284218}
+.auth-subtabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:10px 0 4px}
+.auth-subtab{border:1px solid #cfdbe8;background:#f8fafd;color:#334e68;font:inherit;font-size:13px;font-weight:600;padding:7px 10px;border-radius:7px;cursor:pointer}
+.auth-subtab.active{background:#164c78;color:#fff;border-color:#164c78}
 .auth-card .btn{margin-top:16px;text-align:center}
 .btn:disabled{opacity:.65;cursor:not-allowed}
 .pw-wrap{position:relative;display:flex;align-items:center}

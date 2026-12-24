@@ -6,6 +6,8 @@ const VIEWS = ['home', 'theory', 'calculator', 'geometry', 'results', 'compare',
 let csrf = '';
 let person = null;
 let authMode = 'login';
+let loginBy = 'username';
+const EMAIL_RE = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/;
 let cpCache = null;
 let refCache = null;
 let su2Cache = null;
@@ -352,6 +354,22 @@ async function analyze() {
   } catch (error) { status(error.message); }
 }
 
+function setLoginBy(method) {
+  loginBy = method === 'email' ? 'email' : 'username';
+  const useEmail = loginBy === 'email';
+  el('tabLoginUsername').classList.toggle('active', !useEmail);
+  el('tabLoginUsername').setAttribute('aria-selected', String(!useEmail));
+  el('tabLoginEmail').classList.toggle('active', useEmail);
+  el('tabLoginEmail').setAttribute('aria-selected', String(useEmail));
+  if (authMode === 'login') {
+    el('usernameGroup').hidden = useEmail;
+    el('emailGroup').hidden = !useEmail;
+    el('usernameHint').hidden = true;
+    el('emailHint').hidden = true;
+  }
+  authStatus('');
+}
+
 function setAuthMode(mode) {
   authMode = mode === 'register' ? 'register' : 'login';
   const isReg = authMode === 'register';
@@ -361,7 +379,15 @@ function setAuthMode(mode) {
   el('tabRegister').setAttribute('aria-selected', String(isReg));
   el('accountTitle').textContent = isReg ? 'Create a new account' : 'Sign in to your account';
   el('authSubmitBtn').textContent = isReg ? 'Create account' : 'Log in';
-  el('usernameHint').hidden = !isReg;
+  el('loginMethodGroup').hidden = isReg;
+  if (isReg) {
+    el('usernameGroup').hidden = false;
+    el('emailGroup').hidden = false;
+    el('usernameHint').hidden = false;
+    el('emailHint').hidden = false;
+  } else {
+    setLoginBy(loginBy);
+  }
   el('passwordHint').hidden = !isReg;
   el('confirmPwGroup').hidden = !isReg;
   el('password').autocomplete = isReg ? 'new-password' : 'current-password';
@@ -387,7 +413,9 @@ async function updateSession(info) {
   if (signedIn) {
     el('profileAvatar').textContent = person.username.charAt(0).toUpperCase();
     el('profileName').textContent = person.username;
-    el('loggedInAs').textContent = 'Signed in. Your saved cases are private to this account.';
+    el('loggedInAs').textContent = person.email
+      ? `${person.email} · Saved cases are private to this account.`
+      : 'Signed in. Your saved cases are private to this account.';
     el('profileRole').textContent = person.role;
     el('profileRole').className = `badge ${admin ? 'su2' : 'theory'}`;
   }
@@ -418,7 +446,7 @@ async function loadAdmin() {
     const data = await api('/api/admin/overview');
     el('adminCount').textContent = `${data.users.length} recent accounts | ${data.case_count} saved cases overall`;
     const userBox = el('adminUsers'); userBox.replaceChildren();
-    for (const u of data.users) { const row = document.createElement('div'); row.textContent = `#${u.id} ${u.username} (${u.role})`; userBox.appendChild(row); }
+    for (const u of data.users) { const row = document.createElement('div'); row.textContent = `#${u.id} ${u.username}${u.email ? ` <${u.email}>` : ''} (${u.role})`; userBox.appendChild(row); }
     const caseBox = el('adminCases'); caseBox.replaceChildren();
     for (const c of data.cases) {
       const row = document.createElement('div'); row.append(document.createTextNode(`#${c.id} | ${c.username} | AoA ${c.alpha}° | Mach ${c.mach}`));
@@ -447,6 +475,9 @@ el('downloadBtn').addEventListener('click', () => { if (!person) { status('Log i
 document.querySelectorAll('[data-auth-mode]').forEach(btn => {
   btn.addEventListener('click', () => setAuthMode(btn.dataset.authMode));
 });
+document.querySelectorAll('[data-login-by]').forEach(btn => {
+  btn.addEventListener('click', () => setLoginBy(btn.dataset.loginBy));
+});
 el('switchAuthModeBtn').addEventListener('click', () => setAuthMode(authMode === 'login' ? 'register' : 'login'));
 el('togglePw').addEventListener('click', () => {
   const pw = el('password');
@@ -460,12 +491,36 @@ el('togglePw').addEventListener('click', () => {
 el('authForm').addEventListener('submit', async e => {
   e.preventDefault();
   const username = el('username').value.trim().toLowerCase();
+  const email = el('email').value.trim().toLowerCase();
   const password = el('password').value;
   const isReg = authMode === 'register';
-  if (!/^[a-z0-9_]{3,30}$/.test(username)) {
-    authStatus('Username must be 3–30 lowercase letters, numbers, or underscores.', 'error');
-    el('username').focus();
-    return;
+  let payload;
+  if (isReg) {
+    if (!/^[a-z0-9_]{3,30}$/.test(username)) {
+      authStatus('Username must be 3–30 lowercase letters, numbers, or underscores.', 'error');
+      el('username').focus();
+      return;
+    }
+    if (email && (email.length > 254 || !EMAIL_RE.test(email))) {
+      authStatus('Please enter a valid Email ID.', 'error');
+      el('email').focus();
+      return;
+    }
+    payload = { username, email, password };
+  } else if (loginBy === 'email') {
+    if (!email || email.length > 254 || !EMAIL_RE.test(email)) {
+      authStatus('Please enter a valid Email ID.', 'error');
+      el('email').focus();
+      return;
+    }
+    payload = { login_by: 'email', email, password };
+  } else {
+    if (!/^[a-z0-9_]{3,30}$/.test(username)) {
+      authStatus('Username must be 3–30 lowercase letters, numbers, or underscores.', 'error');
+      el('username').focus();
+      return;
+    }
+    payload = { login_by: 'username', username, password };
   }
   if (password.length < 12 || password.length > 128) {
     authStatus('Password must be 12–128 characters.', 'error');
@@ -486,7 +541,7 @@ el('authForm').addEventListener('submit', async e => {
       const s = await api('/api/session');
       csrf = s.csrf;
     }
-    const res = await post(isReg ? '/api/register' : '/api/login', { username, password });
+    const res = await post(isReg ? '/api/register' : '/api/login', payload);
     await updateSession(res);
     el('password').value = '';
     el('confirmPassword').value = '';
