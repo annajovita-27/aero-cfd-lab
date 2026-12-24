@@ -395,7 +395,7 @@ def security_headers(resp):
 @app.before_request
 def check_csrf():
     # CSRF protection for cookie-authenticated JSON mutations.
-    if request.method in ('POST','PUT','PATCH','DELETE') and request.path != '/api/analyze':
+    if request.method in ('POST','PUT','PATCH','DELETE'):
         if request.headers.get('X-CSRF-Token') != session.get('csrf') or not session.get('csrf'):
             return jsonify(error='Security token missing. Refresh the page.'),403
 
@@ -470,6 +470,7 @@ def logout():
     return jsonify(ok=True)
 
 @app.post('/api/analyze')
+@login_required
 def analyze():
     try:
         p=parse_inputs(body())
@@ -477,6 +478,7 @@ def analyze():
     except ValueError as exc: return jsonify(error=str(exc)),400
 
 @app.get('/api/geometry')
+@login_required
 def geometry():
     n = 120
     xs = [0.5 * (1.0 - math.cos(math.pi * i / n)) for i in range(n + 1)]
@@ -509,14 +511,17 @@ def geometry():
     )
 
 @app.get('/api/cp')
+@login_required
 def cp_data():
     return jsonify(load_cp_csv())
 
 @app.get('/api/su2')
+@login_required
 def su2_results():
     return jsonify({label: load_su2_case(label) for label in SU2_CASES})
 
 @app.get('/api/su2/<case>/image/<name>')
+@login_required
 def su2_image(case, name):
     if case not in SU2_CASES or name not in SU2_IMAGES:
         return jsonify(error='Invalid SU2 image.'), 404
@@ -536,6 +541,7 @@ DOWNLOAD_FILES = {
 }
 
 @app.get('/api/download/<key>')
+@login_required
 def download_project_file(key):
     entry = DOWNLOAD_FILES.get(key)
     if not entry:
@@ -546,6 +552,7 @@ def download_project_file(key):
     return send_file(path, mimetype=mime, as_attachment=True, download_name=fname)
 
 @app.get('/api/reference')
+@login_required
 def reference_data():
     alpha = 2.0
     cp_avail = os.path.isfile(CP_CSV_PATH)

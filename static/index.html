@@ -10,8 +10,8 @@
 <body>
 <header>
   <a class="brand" href="#home">AERO <span>|</span> CFD LAB</a>
-  <button class="nav-toggle" id="navToggle" type="button" aria-label="Toggle navigation" aria-expanded="false">☰</button>
-  <nav id="mainNav" aria-label="Main navigation">
+  <button class="nav-toggle" id="navToggle" type="button" aria-label="Toggle navigation" aria-expanded="false" hidden>☰</button>
+  <nav id="mainNav" aria-label="Main navigation" hidden>
     <a href="#home" data-view="home">Home</a>
     <a href="#theory" data-view="theory">Theory</a>
     <a href="#calculator" data-view="calculator">Calculator</a>
@@ -25,7 +25,7 @@
 </header>
 
 <main>
-<section id="home" class="view hero">
+<section id="home" class="view hero" hidden>
   <div class="eyebrow">NACA 0012 AERODYNAMIC RESEARCH PLATFORM</div>
   <h1>Subsonic to Transonic Airfoil Analysis</h1>
   <p>Unified comparison of thin-airfoil + Prandtl-Glauert <strong>Theory</strong>, <strong>XFOIL-based PG</strong> pressure distributions, and <strong>SU2 v8.6.0 Euler</strong> transonic simulations.</p>
@@ -287,10 +287,10 @@
   </div>
 </section>
 
-<section id="account" class="view" hidden>
+<section id="account" class="view">
   <div class="section-head center">
-    <h2>Account</h2>
-    <p>Everyone can explore theory, results, and comparisons without signing in. Sign in to save, manage, and export your own calculator cases.</p>
+    <h2>Account Access</h2>
+    <p>Sign in with your Username or Email ID (or create an account) to access the NACA 0012 research lab.</p>
   </div>
   <div class="account-layout">
     <div class="card auth-card">

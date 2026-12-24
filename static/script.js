@@ -7,6 +7,7 @@ let csrf = '';
 let person = null;
 let authMode = 'login';
 let loginBy = 'username';
+let dataLoaded = false;
 const EMAIL_RE = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/;
 let cpCache = null;
 let refCache = null;
@@ -24,8 +25,12 @@ const fmt = (v, d, suffix = '') => v == null ? 'requires SU2' : `${v.toFixed(d)}
 
 function showView(rawHash) {
   let target = (rawHash || '#home').replace(/^#/, '');
-  if (!VIEWS.includes(target)) target = 'home';
-  if (target === 'adminPanel' && !(person && person.role === 'admin')) target = 'account';
+  if (!person) {
+    target = 'account';
+  } else {
+    if (!VIEWS.includes(target)) target = 'home';
+    if (target === 'adminPanel' && person.role !== 'admin') target = 'account';
+  }
   VIEWS.forEach(v => { el(v).hidden = (v !== target); });
   document.querySelectorAll('#mainNav a[data-view]').forEach(a => {
     a.classList.toggle('active', a.dataset.view === target);
@@ -34,6 +39,28 @@ function showView(rawHash) {
   el('navToggle').setAttribute('aria-expanded', 'false');
   Object.values(charts).forEach(ch => { if (ch && typeof ch.resize === 'function') ch.resize(); });
   window.scrollTo({ top: 0, behavior: 'auto' });
+}
+
+function clearAppData() {
+  dataLoaded = false;
+  cpCache = null;
+  refCache = null;
+  su2Cache = null;
+  Object.keys(charts).forEach(k => {
+    if (charts[k] && typeof charts[k].destroy === 'function') charts[k].destroy();
+    delete charts[k];
+  });
+}
+
+async function loadAppData() {
+  if (!person || dataLoaded) return;
+  dataLoaded = true;
+  try { drawGeometry(await api('/api/geometry')); } catch (e) { el('geoStatus').textContent = `(${e.message})`; }
+  try { drawFreestream(await api('/api/reference')); } catch (e) { el('freestreamBody').innerHTML = `<tr><td colspan="9">${e.message}</td></tr>`; }
+  try { cpCache = await api('/api/cp'); } catch (e) { cpCache = { available: false, message: e.message }; }
+  try { su2Cache = await api('/api/su2'); drawSu2Summary(su2Cache); drawSu2Detail(el('su2CaseSelect').value); } catch (e) { el('su2Summary').textContent = e.message; }
+  drawCompare();
+  await analyze();
 }
 
 function downloadPlot(canvasId, filename) {
@@ -408,6 +435,8 @@ async function updateSession(info) {
   person = info.user; csrf = info.csrf;
   const signedIn = Boolean(person);
   const admin = Boolean(person && person.role === 'admin');
+  el('mainNav').hidden = !signedIn;
+  el('navToggle').hidden = !signedIn;
   el('authSignedOut').hidden = signedIn;
   el('authSignedIn').hidden = !signedIn;
   if (signedIn) {
@@ -418,6 +447,8 @@ async function updateSession(info) {
       : 'Signed in. Your saved cases are private to this account.';
     el('profileRole').textContent = person.role;
     el('profileRole').className = `badge ${admin ? 'su2' : 'theory'}`;
+  } else {
+    clearAppData();
   }
   el('adminNav').hidden = !admin;
   el('adminShortcutBtn').hidden = !admin;
@@ -546,6 +577,8 @@ el('authForm').addEventListener('submit', async e => {
     el('password').value = '';
     el('confirmPassword').value = '';
     authStatus(isReg ? 'Account created. You can now save results.' : 'Successfully signed in.', 'success');
+    showView('#home');
+    await loadAppData();
   } catch (error) {
     authStatus(error.message, 'error');
   } finally {
@@ -559,18 +592,18 @@ el('logoutBtn').addEventListener('click', async () => {
     await updateSession(await api('/api/session'));
     setAuthMode('login');
     authStatus('Signed out.', 'info');
-    showView('#home');
+    window.location.hash = '#account';
+    showView('#account');
   } catch (e) { authStatus(e.message, 'error'); }
 });
 
 (async () => {
-  try { await updateSession(await api('/api/session')); } catch (e) { authStatus(e.message, 'error'); }
-  showView(window.location.hash || '#home');
-  try { drawGeometry(await api('/api/geometry')); } catch (e) { el('geoStatus').textContent = `(${e.message})`; }
-  try { drawFreestream(await api('/api/reference')); } catch (e) { el('freestreamBody').innerHTML = `<tr><td colspan="9">${e.message}</td></tr>`; }
-  try { cpCache = await api('/api/cp'); } catch (e) { cpCache = { available: false, message: e.message }; }
   el('su2CaseSelect').addEventListener('change', () => drawSu2Detail(el('su2CaseSelect').value));
-  try { su2Cache = await api('/api/su2'); drawSu2Summary(su2Cache); drawSu2Detail(el('su2CaseSelect').value); } catch (e) { el('su2Summary').textContent = e.message; }
-  drawCompare();
-  await analyze();
+  try { await updateSession(await api('/api/session')); } catch (e) { authStatus(e.message, 'error'); }
+  if (person) {
+    showView(window.location.hash && window.location.hash !== '#account' ? window.location.hash : '#home');
+    await loadAppData();
+  } else {
+    showView('#account');
+  }
 })();
